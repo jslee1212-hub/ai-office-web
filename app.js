@@ -1,10 +1,11 @@
-/* AI 비서실 대시보드. 비밀값 없음: 세션 토큰은 sessionStorage 에만 둔다. */
+/* AI 비서실 대시보드. 비밀값 없음: 세션 토큰은 localStorage 에 두어 30일 동안 로그인 유지(자동 로그인). */
 (function () {
   "use strict";
 
   var CFG = window.AI_OFFICE_CONFIG || {};
   var BASE = String(CFG.RELAY_URL || "").replace(/\/+$/, "");
-  var SS = window.sessionStorage;
+  var SS = window.sessionStorage; // 탭·화면 상태(모드, 턴 수, 탭 선택, 정리 목록)
+  var LS = (function () { try { var ls = window.localStorage; ls.getItem("aio_probe"); return ls; } catch (e) { return SS; } })();
   var KEY = { session: "aio_session", mode: "aio_mode", turns: "aio_turns", hidden: "aio_hidden", tab: "aio_tab" };
   var DIRECTIVE_POLL_MS = 25000;
   var FEED_POLL_MS = 28000;
@@ -53,10 +54,29 @@
   window.AIOfficeView = { stripMeetingPrefix: stripMeetingPrefix, bubbleText: bubbleText, relayLabel: relayLabel, speakerOf: speakerOf };
 
   // ------------------------------------------------------------ session
+  function parseSession(raw) {
+    if (!raw) return null;
+    try { var s = JSON.parse(raw); return s && s.token ? s : null; } catch (e) { return null; }
+  }
+  function readStore(store, key) { try { return store.getItem(key); } catch (e) { return null; } }
+  function removeStore(store, key) { try { store.removeItem(key); } catch (e) { /* ignore */ } }
+  function clearSession() {
+    removeStore(LS, KEY.session);
+    removeStore(SS, KEY.session);
+  }
+  function setSession(session) {
+    try { LS.setItem(KEY.session, JSON.stringify(session)); } catch (e) { try { SS.setItem(KEY.session, JSON.stringify(session)); } catch (e2) { /* ignore */ } }
+    if (LS !== SS) removeStore(SS, KEY.session);
+  }
   function getSession() {
-    var s = readJSON(KEY.session, null);
-    if (!s || !s.token) return null;
-    if (s.expires_at && s.expires_at * 1000 < Date.now()) { SS.removeItem(KEY.session); return null; }
+    var s = parseSession(readStore(LS, KEY.session));
+    if (!s) {
+      // 예전 sessionStorage 세션이 남아 있으면 localStorage 로 옮긴다.
+      var old = parseSession(readStore(SS, KEY.session));
+      if (old) { setSession(old); s = old; }
+    }
+    if (!s) return null;
+    if (s.expires_at && s.expires_at * 1000 < Date.now()) { clearSession(); return null; }
     return s;
   }
   function stopTimers() { state.timers.forEach(clearInterval); state.timers = []; }
@@ -67,13 +87,16 @@
     initGsi();
   }
   function logout(message) {
-    SS.removeItem(KEY.session);
+    clearSession();
     stopTimers();
     state.feed = [];
     state.shown = {};
     showLogin(message || "");
   }
-  window.addEventListener("storage", function () { /* sessionStorage 는 탭마다 독립 */ });
+  // 다른 탭에서 로그아웃하면 이 탭도 로그인 화면으로 돌아간다.
+  window.addEventListener("storage", function (ev) {
+    if (ev.key === KEY.session && !ev.newValue && !$("app").hidden) logout("");
+  });
 
   // ------------------------------------------------------------ api
   function api(path, options) {
@@ -126,7 +149,7 @@
         return res.json();
       })
       .then(function (data) {
-        writeJSON(KEY.session, { token: data.token, email: data.email, expires_at: data.expires_at });
+        setSession({ token: data.token, email: data.email, name: data.name, expires_at: data.expires_at });
         startApp();
       })
       .catch(function (err) { $("login-error").textContent = err.message || "로그인에 실패했어요."; });
