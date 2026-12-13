@@ -182,3 +182,9 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .composer { padding-left: 12px; padding-right: 12px; }
   .row.me .col { max-width: 86%; }
 }
+
+/* 설치형 앱: 상단 상태표시줄·노치 영역 비키기 */
+@media (display-mode: standalone) {
+  .topbar { padding-top: max(14px, env(safe-area-inset-top, 0px)); }
+}
+#install-app { color: var(--link); }

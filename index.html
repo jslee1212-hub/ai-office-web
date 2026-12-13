@@ -10,6 +10,14 @@
     // 저장된 테마를 그리기 전에 적용(깜박임 방지). 저장값이 없으면 기기 설정을 따른다.
     try { var t = localStorage.getItem("biseosil-theme"); if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); } catch (e) {}
   </script>
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#000000">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="비서실">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -27,6 +35,7 @@
     <header class="topbar">
       <strong>🏢 AI 비서실</strong>
       <span id="who" class="muted"></span>
+      <button id="install-app" class="ghost" type="button" hidden>앱 설치</button>
       <button id="theme-toggle" class="ghost" type="button" aria-label="화면 테마 바꾸기">☀️</button>
       <button id="logout" class="ghost" type="button">로그아웃</button>
     </header>

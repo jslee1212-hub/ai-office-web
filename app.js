@@ -423,7 +423,32 @@
     renderThemeButton();
   }
 
+  // ------------------------------------------------------------ 설치형 앱(PWA)
+  var installPrompt = null;
+  function setupPwa() {
+    if ("serviceWorker" in navigator && location.protocol !== "file:") {
+      try { navigator.serviceWorker.register("sw.js").catch(function () { /* ignore */ }); } catch (e) { /* ignore */ }
+    }
+    window.addEventListener("beforeinstallprompt", function (e) {
+      e.preventDefault();
+      installPrompt = e;
+      $("install-app").hidden = false;
+    });
+    window.addEventListener("appinstalled", function () {
+      installPrompt = null;
+      $("install-app").hidden = true;
+    });
+    $("install-app").addEventListener("click", function () {
+      if (!installPrompt) return;
+      var p = installPrompt;
+      installPrompt = null;
+      $("install-app").hidden = true;
+      try { p.prompt(); } catch (e) { /* ignore */ }
+    });
+  }
+
   function bind() {
+    setupPwa();
     $("theme-toggle").addEventListener("click", toggleTheme);
     renderThemeButton();
     $("logout").addEventListener("click", function () { logout(""); });
