@@ -199,3 +199,39 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .ai-picker { gap: 4px; padding: 0 8px 8px; }
   .ai-pick { font-size: 13px; padding: 10px 0; }
 }
+
+/* ===== 파일 첨부 (2026-12-13) — 위의 확대 글씨·테마 값을 그대로 쓴다 ===== */
+.attach-btn { flex: 0 0 auto; width: 50px; border: 1px solid var(--border); background: var(--card); color: var(--text-72); border-radius: 22px; font-size: 22px; line-height: 1; padding: 0; }
+.attach-btn:hover { border-color: var(--accent); }
+.composer.dragging .input-row textarea { border-color: var(--accent); border-style: dashed; background: var(--surface-2); }
+.composer.dragging .attach-btn { border-color: var(--accent); }
+.att-pending { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
+.att-chip { display: flex; align-items: center; gap: 8px; max-width: 100%; min-width: 0; padding: 6px 6px 6px 8px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; }
+.att-chip.uploading { opacity: .75; }
+.att-chip.error { border-color: var(--error); }
+.att-chip.error .att-size { color: var(--error); }
+.att-thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 10px; flex: 0 0 auto; background: var(--surface-2); }
+.att-icon { flex: 0 0 auto; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; font-size: 22px; background: var(--surface-2); border-radius: 10px; }
+.att-info { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
+.att-name { font-size: 15px; font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+.att-size { font-size: 13px; color: var(--muted); }
+.att-remove { flex: 0 0 auto; width: 32px; height: 32px; border: 0; border-radius: 50%; background: var(--surface-2); color: var(--text-72); font-size: 20px; line-height: 1; padding: 0; }
+.att-remove:disabled { opacity: .4; cursor: default; }
+/* 말풍선 속 첨부 */
+.atts { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; max-width: 100%; }
+.row.me .atts { align-items: flex-end; }
+.att-img { display: block; padding: 0; border: 1px solid var(--chat-border); background: var(--card); border-radius: 14px; overflow: hidden; max-width: min(280px, 100%); cursor: zoom-in; }
+.att-img img { display: block; max-width: 100%; max-height: 320px; object-fit: contain; }
+.att-img-ph { display: block; padding: 12px 16px; font-size: 15px; color: var(--muted); word-break: break-all; }
+.att-file { display: flex; align-items: center; gap: 10px; max-width: 100%; min-width: 0; padding: 8px 10px; background: var(--card); border: 1px solid var(--chat-border); border-radius: 14px; }
+.att-file .att-name { max-width: 240px; }
+.att-dl { margin-left: auto; color: var(--link); }
+@media (max-width: 400px) {
+  .attach-btn { width: 44px; font-size: 20px; }
+  .att-name, .att-file .att-name { max-width: 150px; font-size: 14px; }
+  .att-img { max-width: min(220px, 100%); }
+  .send { padding: 0 16px; }
+}
+@media (max-width: 375px) {
+  .att-name, .att-file .att-name { max-width: 120px; }
+}

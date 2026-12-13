@@ -185,14 +185,217 @@
     if (name === "chat") { renderPicker(); state.chat = []; renderPchat(); loadChat(true); } else { stopChatPoll(); }
   }
 
+
+  // ------------------------------------------------------------ 파일 첨부 (2026-12-13)
+  // 보내기 전에 /api/attachments 로 하나씩 올리고, 받은 id 를 attachment_ids 로 메시지와 함께 보낸다.
+  var MAX_ATT_BYTES = 5 * 1024 * 1024;
+  var MAX_ATTS = 5;
+  var pendingAtts = { pchat: [], room: [] };
+  var attCache = {}; // 첨부 id -> Promise(objectURL). 새로고침마다 다시 받지 않게 보관
+  function fmtSize(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + "B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + "KB";
+    return (n / 1024 / 1024).toFixed(1) + "MB";
+  }
+  function fileIcon(name, type) {
+    var t = String(type || ""), n = String(name || "").toLowerCase();
+    if (t.indexOf("image/") === 0) return "🖼️";
+    if (t === "application/pdf" || /\.pdf$/.test(n)) return "📕";
+    if (/\.(xlsx?|csv|tsv)$/.test(n)) return "📊";
+    if (/\.(docx?|hwp|hwpx|txt|md)$/.test(n) || t.indexOf("text/") === 0) return "📄";
+    if (/\.(zip|7z|rar|gz)$/.test(n)) return "🗜️";
+    return "📎";
+  }
+  function attNote(prefix, text) {
+    if (prefix === "pchat") setNote(text); else $("room-status").textContent = text;
+  }
+  function authHeaders() {
+    var s = getSession();
+    return s ? { Authorization: "Bearer " + s.token } : {};
+  }
+  function addFiles(prefix, files) {
+    var list = pendingAtts[prefix];
+    var skipped = [];
+    Array.prototype.forEach.call(files || [], function (f) {
+      if (!f) return;
+      if (list.length >= MAX_ATTS) { skipped.push(f.name + " (최대 " + MAX_ATTS + "개)"); return; }
+      if (f.size > MAX_ATT_BYTES) { skipped.push((f.name || "파일") + " (5MB 초과)"); return; }
+      if (!f.size) { skipped.push((f.name || "파일") + " (빈 파일)"); return; }
+      var entry = { key: Math.random().toString(36).slice(2), file: f, name: f.name || "붙여넣은 이미지.png", id: null, status: "ready", thumb: null };
+      if (/^image\/(png|jpeg|gif|webp)$/.test(f.type)) { try { entry.thumb = URL.createObjectURL(f); } catch (e) { /* ignore */ } }
+      list.push(entry);
+    });
+    if (skipped.length) attNote(prefix, "첨부하지 못했어요: " + skipped.join(", "));
+    renderPending(prefix);
+  }
+  function removePending(prefix, key) {
+    pendingAtts[prefix] = pendingAtts[prefix].filter(function (e) {
+      if (e.key === key && e.thumb) { try { URL.revokeObjectURL(e.thumb); } catch (x) { /* ignore */ } }
+      return e.key !== key;
+    });
+    renderPending(prefix);
+  }
+  function clearPending(prefix) {
+    pendingAtts[prefix].forEach(function (e) { if (e.thumb) { try { URL.revokeObjectURL(e.thumb); } catch (x) { /* ignore */ } } });
+    pendingAtts[prefix] = [];
+    renderPending(prefix);
+  }
+  function renderPending(prefix) {
+    var box = $(prefix + "-atts");
+    var list = pendingAtts[prefix];
+    box.textContent = "";
+    box.hidden = !list.length;
+    list.forEach(function (e) {
+      var chip = el("div", "att-chip " + e.status);
+      if (e.thumb) {
+        var img = el("img", "att-thumb");
+        img.src = e.thumb; img.alt = "";
+        chip.appendChild(img);
+      } else {
+        chip.appendChild(el("span", "att-icon", fileIcon(e.name, e.file.type)));
+      }
+      var info = el("div", "att-info");
+      info.appendChild(el("span", "att-name", e.name));
+      var st = e.status === "uploading" ? "올리는 중…" : e.status === "done" ? "올림 ✓" : e.status === "error" ? "실패 · 다시 보내기" : fmtSize(e.file.size);
+      info.appendChild(el("span", "att-size", st));
+      chip.appendChild(info);
+      var x = el("button", "att-remove", "×");
+      x.type = "button";
+      x.setAttribute("aria-label", e.name + " 빼기");
+      x.disabled = e.status === "uploading";
+      x.addEventListener("click", function () { removePending(prefix, e.key); });
+      chip.appendChild(x);
+      box.appendChild(chip);
+    });
+  }
+  function uploadOne(entry) {
+    var fd = new FormData();
+    fd.append("file", entry.file, entry.name);
+    return fetch(BASE + "/api/attachments", { method: "POST", headers: authHeaders(), body: fd }).then(function (res) {
+      if (res.status === 401) { logout("로그인이 만료되었어요. 다시 로그인해 주세요."); throw new Error("unauthorized"); }
+      if (!res.ok) { var err = new Error("HTTP " + res.status); err.status = res.status; throw err; }
+      return res.json();
+    }).then(function (data) { return data.attachment.id; });
+  }
+  // 아직 안 올린 첨부만 차례로 올리고 id 목록을 돌려준다(실패한 것은 다음 보내기 때 다시 올린다).
+  function uploadPending(prefix) {
+    var list = pendingAtts[prefix];
+    var chain = Promise.resolve();
+    list.forEach(function (e) {
+      chain = chain.then(function () {
+        if (e.id) return;
+        e.status = "uploading"; renderPending(prefix);
+        return uploadOne(e).then(function (id) { e.id = id; e.status = "done"; renderPending(prefix); })
+          .catch(function (err) { e.status = "error"; renderPending(prefix); throw err; });
+      });
+    });
+    return chain.then(function () { return list.map(function (e) { return e.id; }); });
+  }
+  function setupAttach(prefix) {
+    var input = $(prefix + "-file"), form = $(prefix + "-form"), text = $(prefix + "-text");
+    $(prefix + "-attach").addEventListener("click", function () { input.click(); });
+    input.addEventListener("change", function () { addFiles(prefix, input.files); input.value = ""; });
+    text.addEventListener("paste", function (ev) {
+      var cd = ev.clipboardData;
+      if (!cd) return;
+      var files = [];
+      Array.prototype.forEach.call(cd.items || [], function (it) {
+        if (it.kind === "file") { var f = it.getAsFile(); if (f) files.push(f); }
+      });
+      if (!files.length) return;
+      if (!cd.getData("text/plain")) ev.preventDefault();
+      addFiles(prefix, files);
+    });
+    var depth = 0;
+    form.addEventListener("dragenter", function (ev) {
+      if (!ev.dataTransfer || Array.prototype.indexOf.call(ev.dataTransfer.types || [], "Files") < 0) return;
+      ev.preventDefault(); depth++; form.classList.add("dragging");
+    });
+    form.addEventListener("dragover", function (ev) {
+      if (!ev.dataTransfer || Array.prototype.indexOf.call(ev.dataTransfer.types || [], "Files") < 0) return;
+      ev.preventDefault(); ev.dataTransfer.dropEffect = "copy";
+    });
+    form.addEventListener("dragleave", function () { depth = Math.max(0, depth - 1); if (!depth) form.classList.remove("dragging"); });
+    form.addEventListener("drop", function (ev) {
+      depth = 0; form.classList.remove("dragging");
+      if (!ev.dataTransfer || !ev.dataTransfer.files || !ev.dataTransfer.files.length) return;
+      ev.preventDefault();
+      addFiles(prefix, ev.dataTransfer.files);
+    });
+  }
+  // 말풍선 첨부: 인증 헤더로 받아 blob 주소로 보여 준다(주소에 토큰을 넣지 않는다).
+  function attBlobUrl(att) {
+    if (!attCache[att.id]) {
+      attCache[att.id] = fetch(BASE + (att.download_path || "/api/attachments/" + att.id), { headers: authHeaders() })
+        .then(function (res) {
+          if (!res.ok) { var err = new Error("HTTP " + res.status); err.status = res.status; throw err; }
+          return res.blob();
+        })
+        .then(function (blob) { return URL.createObjectURL(blob); });
+      attCache[att.id].catch(function (err) { if (err.status !== 404) delete attCache[att.id]; });
+    }
+    return attCache[att.id];
+  }
+  function downloadAtt(att, btn) {
+    if (btn) btn.disabled = true;
+    attBlobUrl(att).then(function (url) {
+      var a = document.createElement("a");
+      a.href = url; a.download = att.name || "file"; a.rel = "noopener";
+      document.body.appendChild(a); a.click(); a.remove();
+    }).catch(function (err) {
+      if (btn) btn.textContent = err.status === 404 ? "만료됨" : "실패";
+    }).then(function () { if (btn) btn.disabled = false; });
+  }
+  function attachmentList(atts) {
+    var wrap = el("div", "atts");
+    (atts || []).forEach(function (att) {
+      if (att.is_image) {
+        var fig = el("button", "att-img");
+        fig.type = "button";
+        fig.title = att.name + " (" + fmtSize(att.size) + ") · 눌러서 크게 보기";
+        var ph = el("span", "att-img-ph", "🖼️ " + att.name);
+        fig.appendChild(ph);
+        attBlobUrl(att).then(function (url) {
+          var img = el("img", "");
+          img.src = url; img.alt = att.name;
+          fig.textContent = ""; fig.appendChild(img);
+        }).catch(function (err) { ph.textContent = "🖼️ " + att.name + (err.status === 404 ? " (만료됨)" : " (불러오기 실패)"); });
+        fig.addEventListener("click", function () {
+          attBlobUrl(att).then(function (url) {
+            var w = window.open(url, "_blank");
+            if (!w) downloadAtt(att);
+          }).catch(function () { /* 위에서 표시 */ });
+        });
+        wrap.appendChild(fig);
+      } else {
+        var row = el("div", "att-file");
+        row.appendChild(el("span", "att-icon", fileIcon(att.name, att.content_type)));
+        var info = el("div", "att-info");
+        info.appendChild(el("span", "att-name", att.name));
+        info.appendChild(el("span", "att-size", fmtSize(att.size)));
+        row.appendChild(info);
+        var dl = el("button", "ghost small att-dl", "받기");
+        dl.type = "button";
+        dl.setAttribute("aria-label", att.name + " 내려받기");
+        dl.addEventListener("click", function () { downloadAtt(att, dl); });
+        row.appendChild(dl);
+        wrap.appendChild(row);
+      }
+    });
+    return wrap;
+  }
+
   // ------------------------------------------------------------ tab 2: 에이전트 채팅방
   function hiddenIds() { return readJSON(KEY.hidden, []); }
-  function bubbleRow(kind, text, badge, timeText) {
+  function bubbleRow(kind, text, badge, timeText, atts) {
     var row = el("div", "row " + (kind === "me" ? "me" : kind));
     if (kind !== "me") row.appendChild(el("div", "avatar " + kind, speakerIcon(kind)));
     var col = el("div", "col");
     if (kind !== "me") col.appendChild(el("div", "name " + kind, speakerName(kind)));
-    col.appendChild(el("div", "bubble " + kind, text));
+    var hasAtts = atts && atts.length;
+    if (text || !hasAtts) col.appendChild(el("div", "bubble " + kind, text));
+    if (hasAtts) col.appendChild(attachmentList(atts));
     var meta = el("div", "meta");
     if (badge) meta.appendChild(el("span", "badge", badge));
     if (timeText) meta.appendChild(el("span", "", timeText));
@@ -216,7 +419,7 @@
         line.appendChild(el("span", "badge", relayLabel(item)));
         chat.appendChild(line);
       } else {
-        chat.appendChild(bubbleRow("me", bubbleText(item), badge, timeLabel(item.created_at)));
+        chat.appendChild(bubbleRow("me", item.topic === "(첨부 파일)" && !item.message ? "" : bubbleText(item), badge, timeLabel(item.created_at), item.attachments));
       }
       if (item.status === "done" && item.reply) {
         chat.appendChild(bubbleRow(speakerOf(item), item.reply, badge, timeLabel(item.replied_at)));
@@ -268,13 +471,20 @@
   function sendRoom(ev) {
     ev.preventDefault();
     var text = $("room-text").value.trim();
-    if (!text) return;
+    if (!text && !pendingAtts.room.length) return;
     var btn = ev.target.querySelector("button[type=submit]");
     btn.disabled = true;
-    var body = { message: text, source: "agent-room", meeting_turns: mode() === "meeting" ? turns() : 1 };
-    api("/api/muse-chat/send", { method: "POST", body: body })
-      .then(function () { $("room-text").value = ""; state.forceScroll = true; return loadFeed(); })
-      .catch(function (err) { if (err.message !== "unauthorized") $("room-status").textContent = "보내지 못했어요. 잠시 뒤 다시 시도해 주세요."; })
+    uploadPending("room")
+      .then(function (ids) {
+        var body = { message: text, source: "agent-room", meeting_turns: mode() === "meeting" ? turns() : 1 };
+        if (ids.length) body.attachment_ids = ids;
+        return api("/api/muse-chat/send", { method: "POST", body: body });
+      })
+      .then(function () { $("room-text").value = ""; clearPending("room"); state.forceScroll = true; return loadFeed(); })
+      .catch(function (err) {
+        if (err.message === "unauthorized") return;
+        $("room-status").textContent = err.status === 413 ? "파일이 너무 커요(파일당 5MB)." : "보내지 못했어요. 잠시 뒤 다시 시도해 주세요.";
+      })
       .then(function () { btn.disabled = false; });
   }
 
@@ -309,7 +519,7 @@
       box.appendChild(el("div", "empty", speakerName(kind) + "와(과)의 대화가 아직 없어요. 아래에서 말을 걸어 보세요."));
     }
     state.chat.forEach(function (item) {
-      box.appendChild(bubbleRow("me", item.message, "", timeLabel(item.created_at)));
+      box.appendChild(bubbleRow("me", item.message, "", timeLabel(item.created_at), item.attachments));
       if (item.status === "done" && item.reply) {
         box.appendChild(bubbleRow(kind, item.reply, "", timeLabel(item.replied_at)));
       } else if (item.status === "pending") {
@@ -382,12 +592,20 @@
   function sendPchat(ev) {
     ev.preventDefault();
     var text = $("pchat-text").value.trim();
-    if (!text) return;
+    if (!text && !pendingAtts.pchat.length) return;
     var btn = ev.target.querySelector("button[type=submit]");
     btn.disabled = true;
-    api("/api/muse-chat/send", { method: "POST", body: { message: text, source: chatSource(), meeting_turns: 1, channel: "chat" } })
-      .then(function () { $("pchat-text").value = ""; return loadChat(true); })
-      .catch(function (err) { if (err.message !== "unauthorized") $("pchat-status").textContent = "보내지 못했어요. 잠시 뒤 다시 시도해 주세요."; })
+    uploadPending("pchat")
+      .then(function (ids) {
+        var body = { message: text, source: chatSource(), meeting_turns: 1, channel: "chat" };
+        if (ids.length) body.attachment_ids = ids;
+        return api("/api/muse-chat/send", { method: "POST", body: body });
+      })
+      .then(function () { $("pchat-text").value = ""; clearPending("pchat"); return loadChat(true); })
+      .catch(function (err) {
+        if (err.message === "unauthorized") return;
+        setNote(err.status === 413 ? "파일이 너무 커요(파일당 5MB)." : "보내지 못했어요. 잠시 뒤 다시 시도해 주세요.");
+      })
       .then(function () { btn.disabled = false; });
   }
 
@@ -458,6 +676,8 @@
     $("room-form").addEventListener("submit", sendRoom);
     $("clear-btn").addEventListener("click", toggleClear);
     $("pchat-form").addEventListener("submit", sendPchat);
+    setupAttach("pchat");
+    setupAttach("room");
     Array.prototype.forEach.call(document.querySelectorAll(".ai-pick"), function (b) {
       b.addEventListener("click", function () { pickSource(b.getAttribute("data-src")); });
     });

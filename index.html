@@ -60,7 +60,10 @@
         </div>
         <div id="pchat" class="chat" aria-live="polite"></div>
         <form id="pchat-form" class="composer">
+          <div id="pchat-atts" class="att-pending" aria-live="polite" hidden></div>
           <div class="input-row">
+            <button type="button" id="pchat-attach" class="attach-btn" aria-label="파일 첨부" title="파일 첨부 (붙여넣기·끌어놓기도 돼요, 파일당 5MB·최대 5개)">📎</button>
+            <input type="file" id="pchat-file" class="att-input" multiple hidden>
             <textarea id="pchat-text" rows="2"></textarea>
             <button type="submit" class="primary send">보내기</button>
           </div>
@@ -85,7 +88,10 @@
             <button type="button" class="pill" data-turns="8">8턴</button>
           </div>
           <p id="helper" class="helper"></p>
+          <div id="room-atts" class="att-pending" aria-live="polite" hidden></div>
           <div class="input-row">
+            <button type="button" id="room-attach" class="attach-btn" aria-label="파일 첨부" title="파일 첨부 (붙여넣기·끌어놓기도 돼요, 파일당 5MB·최대 5개)">📎</button>
+            <input type="file" id="room-file" class="att-input" multiple hidden>
             <textarea id="room-text" rows="2"></textarea>
             <button type="submit" class="primary send">보내기</button>
           </div>
