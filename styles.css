@@ -116,3 +116,4 @@ button { cursor: pointer; }
 .avatar.claude { background: #f3d9c9; }
 .name.claude { color: #8a3d17; }
 .bubble.claude { background: #FBEDE4; border-top-left-radius: 4px; }
+.open-app { text-decoration: none; margin-left: auto; }

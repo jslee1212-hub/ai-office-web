@@ -13,6 +13,8 @@
   var CHAT_SLOW_MS = 20000;  // 개별 대화: 기다리는 답이 없을 때
   var CHAT_SOURCES = ["web", "pickle", "grokbot", "claude"];
   var WAKE_SOURCES = ["grokbot", "claude"]; // 사람이 '다시 깨우기'를 누를 수 있는 AI
+  // 웹 버전이 있는 AI 만 '원래 앱 열기'(새 탭). 피클·그록봇은 전용 앱이라 버튼 없음.
+  var APP_URLS = { web: "https://muse.ai/", claude: "https://claude.ai/" };
   var TABS = ["chat", "room"]; // 비서실 지시 탭은 2026-12-13 없앰(개별 대화로 통합)
 
   var state = { feed: [], shown: {}, timers: [], gsiReady: false, gsiInit: false, chat: [], chatTimer: null, chatSeq: 0 };
@@ -286,6 +288,9 @@
       b.setAttribute("aria-pressed", on ? "true" : "false");
     });
     $("pchat-text").placeholder = speakerName(kindOfSource(src)) + "에게 보낼 메시지";
+    var link = $("open-app");
+    link.hidden = !APP_URLS[src];
+    link.href = APP_URLS[src] || "#";
   }
   function stopChatPoll() { if (state.chatTimer) { clearTimeout(state.chatTimer); state.chatTimer = null; } }
   function scheduleChat() {
