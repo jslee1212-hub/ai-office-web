@@ -7,12 +7,13 @@
   var SS = window.sessionStorage; // 탭·화면 상태(모드, 턴 수, 탭 선택, 정리 목록)
   var LS = (function () { try { var ls = window.localStorage; ls.getItem("aio_probe"); return ls; } catch (e) { return SS; } })();
   var KEY = { session: "aio_session", mode: "aio_mode", turns: "aio_turns", hidden: "aio_hidden", tab: "aio_tab", chatSrc: "aio_chat_src" };
-  var DIRECTIVE_POLL_MS = 25000;
+  var STALE_MS = 10 * 60 * 1000; // [검토 수정] 10분 넘게 답이 없으면 '멈춤'으로 보여 준다
   var FEED_POLL_MS = 28000;
   var CHAT_FAST_MS = 4000;   // 개별 대화: 답을 기다리는 동안
   var CHAT_SLOW_MS = 20000;  // 개별 대화: 기다리는 답이 없을 때
-  var CHAT_SOURCES = ["web", "pickle", "grokbot"];
-  var TABS = ["directive", "chat", "room"];
+  var CHAT_SOURCES = ["web", "pickle", "grokbot", "claude"];
+  var WAKE_SOURCES = ["grokbot", "claude"]; // 사람이 '다시 깨우기'를 누를 수 있는 AI
+  var TABS = ["chat", "room"]; // 비서실 지시 탭은 2026-12-13 없앰(개별 대화로 통합)
 
   var state = { feed: [], shown: {}, timers: [], gsiReady: false, gsiInit: false, chat: [], chatTimer: null, chatSeq: 0 };
 
@@ -47,13 +48,19 @@
     return stripMeetingPrefix(item.message);
   }
   function isRelayTurn(item) { return typeof item.turn_index === "number" && item.turn_index >= 2; }
-  function speakerOf(item) { return item.source === "pickle" ? "pickle" : item.source === "grokbot" ? "grokbot" : "muse"; }
-  function speakerName(kind) { return kind === "pickle" ? "피클AI" : kind === "grokbot" ? "그록봇" : "메타 뮤즈"; }
-  function speakerIcon(kind) { return kind === "pickle" ? "🥒" : kind === "grokbot" ? "🤖" : "🔮"; }
-  function kindOfSource(src) { return src === "pickle" ? "pickle" : src === "grokbot" ? "grokbot" : "muse"; }
+  function kindOfSource(src) { return src === "pickle" || src === "grokbot" || src === "claude" ? src : "muse"; }
+  function speakerOf(item) { return kindOfSource(item.source); }
+  function speakerName(kind) { return { pickle: "피클AI", grokbot: "그록봇", claude: "클로드" }[kind] || "메타 뮤즈"; }
+  function speakerObj(kind) { return { grokbot: "그록봇을", claude: "클로드를" }[kind] || speakerName(kind) + "을(를)"; }
+  function speakerIcon(kind) { return { pickle: "🥒", grokbot: "🤖", claude: "✳️" }[kind] || "🔮"; }
   function relayLabel(item) {
     return "🤝 회의 " + item.turn_index + "/" + item.max_turns + " · " + speakerName(speakerOf(item)) + "에게 전달 중";
   }
+  function ageMs(item) {
+    var t = Date.parse(item.created_at || "");
+    return isNaN(t) ? 0 : Date.now() - t;
+  }
+  function isStale(item) { return item.status === "pending" && ageMs(item) >= STALE_MS; }
   function meetingBadge(item) {
     return item.meeting_id && item.turn_index ? "회의 " + item.turn_index + "/" + item.max_turns : "";
   }
@@ -164,7 +171,7 @@
 
   // ------------------------------------------------------------ tabs
   function selectTab(name) {
-    if (TABS.indexOf(name) < 0) name = "directive";
+    if (TABS.indexOf(name) < 0) name = "chat";
     TABS.forEach(function (t) { $("tab-" + t).hidden = t !== name; });
     Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (btn) {
       var on = btn.getAttribute("data-tab") === name;
@@ -174,46 +181,6 @@
     SS.setItem(KEY.tab, name);
     if (name === "room") { loadFeed(); }
     if (name === "chat") { renderPicker(); state.chat = []; renderPchat(); loadChat(true); } else { stopChatPoll(); }
-  }
-
-  // ------------------------------------------------------------ tab 1: 비서실 지시
-  function setDirectiveStatus(text) { $("directive-status").textContent = text || ""; }
-  function sendDirective(ev) {
-    ev.preventDefault();
-    var text = $("directive-text").value.trim();
-    if (!text) { setDirectiveStatus("지시 내용을 입력해 주세요."); return; }
-    var target = $("target").value;
-    var btn = ev.target.querySelector("button[type=submit]");
-    btn.disabled = true;
-    api("/api/muse-chat/send", { method: "POST", body: { message: text, source: target, meeting_turns: 1, channel: "directive" } })
-      .then(function () {
-        $("directive-text").value = "";
-        setDirectiveStatus("지시를 보냈어요. 답변이 오면 25초 안에 아래에 나타나요.");
-        pollDirectives();
-      })
-      .catch(function (err) { if (err.message !== "unauthorized") setDirectiveStatus("보내지 못했어요. 잠시 뒤 다시 시도해 주세요."); })
-      .then(function () { btn.disabled = false; });
-  }
-  function renderDirective(item) {
-    var card = el("div", "result");
-    card.appendChild(el("div", "who", speakerName(speakerOf(item)) + " · " + timeLabel(item.replied_at)));
-    card.appendChild(el("div", "q", "지시: " + bubbleText(item)));
-    card.appendChild(el("div", "a", item.reply || ""));
-    $("directive-results").insertBefore(card, $("directive-results").firstChild);
-  }
-  function pollDirectives() {
-    if (!getSession()) return;
-    api("/api/muse-chat/replies?source=web,pickle,grokbot&limit=50")
-      .then(function (data) {
-        // 개별 대화 탭에서 보낸 것(channel=chat)은 그 탭에서만 보여 준다.
-        var fresh = (data.items || []).filter(function (i) { return !i.meeting_id && i.channel !== "chat" && !state.shown[i.id]; });
-        if (!fresh.length) return;
-        fresh.forEach(function (i) { state.shown[i.id] = true; renderDirective(i); });
-        setDirectiveStatus("새 답변 " + fresh.length + "건이 도착했어요.");
-        // 화면에 표시하는 즉시 ack 해서 1회성으로 끝낸다.
-        return api("/api/muse-chat/ack", { method: "POST", body: { ids: fresh.map(function (i) { return i.id; }) } });
-      })
-      .catch(function () { /* 다음 주기에 재시도 */ });
   }
 
   // ------------------------------------------------------------ tab 2: 에이전트 채팅방
@@ -253,8 +220,9 @@
         chat.appendChild(bubbleRow(speakerOf(item), item.reply, badge, timeLabel(item.replied_at)));
       }
     });
-    var anyPending = state.feed.some(function (i) { return i.status === "pending"; });
-    $("room-status").textContent = anyPending ? "다음 답변을 기다려요" : "";
+    var pendings = state.feed.filter(function (i) { return i.status === "pending"; });
+    var allStale = pendings.length && pendings.every(isStale);
+    $("room-status").textContent = !pendings.length ? "" : allStale ? "답이 10분 넘게 없어요. 피클은 5분마다, 뮤즈는 1분마다 확인해요." : "다음 답변을 기다려요";
     $("clear-btn").textContent = hidden.length ? "되돌리기" : "정리";
     if (nearBottom || state.forceScroll) { chat.scrollTop = chat.scrollHeight; state.forceScroll = false; }
   }
@@ -323,7 +291,8 @@
   function scheduleChat() {
     stopChatPoll();
     if ($("tab-chat").hidden || !getSession()) return;
-    var waiting = state.chat.some(function (i) { return i.status === "pending"; });
+    // 멈춘(10분 넘은) 대기만 남았으면 빨리 다시 부르지 않는다(요청 한도 보호).
+    var waiting = state.chat.some(function (i) { return i.status === "pending" && !isStale(i); });
     state.chatTimer = setTimeout(function () { loadChat(false); }, waiting ? CHAT_FAST_MS : CHAT_SLOW_MS);
   }
   function renderPchat() {
@@ -341,13 +310,45 @@
       } else if (item.status === "pending") {
         var row = el("div", "row " + kind);
         row.appendChild(el("div", "avatar " + kind, speakerIcon(kind)));
-        row.appendChild(el("div", "bubble " + kind + " typing", "답변을 기다리는 중…"));
+        if (isStale(item)) {
+          row.appendChild(stalledBubble(item, kind));
+        } else {
+          row.appendChild(el("div", "bubble " + kind + " typing", "답변을 기다리는 중…"));
+        }
         box.appendChild(row);
       }
     });
     var waiting = state.chat.some(function (i) { return i.status === "pending"; });
-    $("pchat-status").textContent = waiting ? speakerName(kind) + " 답변을 기다려요 (자동 새로고침)" : "";
+    var note = state.note && state.note.until > Date.now() ? state.note.text : "";
+    $("pchat-status").textContent = note || (waiting ? speakerName(kind) + " 답변을 기다려요 (자동 새로고침)" : "");
     if (nearBottom || state.forceChatScroll) { box.scrollTop = box.scrollHeight; state.forceChatScroll = false; }
+  }
+  // 버튼을 누른 뒤 안내는 다음 새로고침에 덮이지 않게 15초 동안 유지한다.
+  function setNote(text) { state.note = { text: text, until: Date.now() + 15000 }; $("pchat-status").textContent = text; }
+  function stalledBubble(item, kind) {
+    var mins = Math.floor(ageMs(item) / 60000);
+    var bubble = el("div", "bubble " + kind + " stalled");
+    var hint = WAKE_SOURCES.indexOf(kind) >= 0 ? speakerObj(kind) + " 다시 깨울 수 있어요."
+      : kind === "pickle" ? "피클 예약 작업(5분 주기)이 멈췄을 수 있어요."
+      : "뮤즈 브리지가 꺼졌을 수 있어요.";
+    bubble.appendChild(el("div", "", mins + "분째 답이 없어요. " + hint));
+    if (WAKE_SOURCES.indexOf(kind) >= 0) {
+      var btn = el("button", "ghost small rewake", "다시 깨우기");
+      btn.type = "button";
+      btn.addEventListener("click", function () {
+        btn.disabled = true;
+        api("/api/muse-chat/rewake", { method: "POST", body: { id: item.id } })
+          .then(function () { setNote(speakerObj(kind) + " 한 번 더 깨웠어요."); })
+          .catch(function (err) {
+            if (err.message === "unauthorized") return;
+            setNote(err.status === 429 ? "최근에 깨웠어요. 10분 뒤에 다시 누를 수 있어요."
+              : err.status === 409 ? "이미 답이 왔어요." : "깨우지 못했어요. (" + (err.status || "연결") + ")");
+          })
+          .then(function () { btn.disabled = false; loadChat(false); });
+      });
+      bubble.appendChild(btn);
+    }
+    return bubble;
   }
   function loadChat(scroll) {
     if (!getSession()) return Promise.resolve();
@@ -394,10 +395,8 @@
     $("who").textContent = s.email || "";
     stopTimers();
     renderComposer();
-    selectTab(SS.getItem(KEY.tab) || "directive");
-    pollDirectives();
+    selectTab(SS.getItem(KEY.tab) || "chat");
     loadFeed();
-    state.timers.push(setInterval(pollDirectives, DIRECTIVE_POLL_MS));
     state.timers.push(setInterval(loadFeed, FEED_POLL_MS));
   }
 
@@ -406,7 +405,6 @@
     Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (b) {
       b.addEventListener("click", function () { selectTab(b.getAttribute("data-tab")); });
     });
-    $("directive-form").addEventListener("submit", sendDirective);
     $("room-form").addEventListener("submit", sendRoom);
     $("clear-btn").addEventListener("click", toggleClear);
     $("pchat-form").addEventListener("submit", sendPchat);
@@ -426,7 +424,7 @@
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { $("room-form").requestSubmit(); }
     });
     document.addEventListener("visibilitychange", function () {
-      if (!document.hidden && getSession()) { pollDirectives(); loadFeed(); if (!$("tab-chat").hidden) loadChat(false); }
+      if (!document.hidden && getSession()) { loadFeed(); if (!$("tab-chat").hidden) loadChat(false); }
     });
   }
 

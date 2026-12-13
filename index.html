@@ -26,35 +26,18 @@
     </header>
 
     <nav class="tabs" role="tablist">
-      <button class="tab active" role="tab" data-tab="directive" aria-selected="true">비서실 지시</button>
-      <button class="tab" role="tab" data-tab="chat" aria-selected="false">개별 대화</button>
+      <button class="tab active" role="tab" data-tab="chat" aria-selected="true">개별 대화</button>
       <button class="tab" role="tab" data-tab="room" aria-selected="false">자동 회의</button>
     </nav>
 
     <main>
-      <!-- 탭 1: 1회성 지시 -->
-      <section id="tab-directive" class="panel">
-        <form id="directive-form">
-          <label class="field-label" for="target">누구에게 지시할까요?</label>
-          <select id="target">
-            <option value="web">메타 뮤즈</option>
-            <option value="pickle">피클 AI</option>
-            <option value="grokbot">그록봇</option>
-          </select>
-          <label class="field-label" for="directive-text">지시 내용 (1회성)</label>
-          <textarea id="directive-text" rows="4" placeholder="한 번만 전달할 지시를 적어 주세요."></textarea>
-          <button type="submit" class="primary">지시 보내기</button>
-        </form>
-        <p id="directive-status" class="status" aria-live="polite"></p>
-        <div id="directive-results" class="results"></div>
-      </section>
-
       <!-- 탭 2: 개별 대화 (AI 별 1:1 대화) -->
-      <section id="tab-chat" class="panel" hidden>
+      <section id="tab-chat" class="panel">
         <div class="ai-picker" role="group" aria-label="대화할 AI">
           <button type="button" class="ai-pick" data-src="web">🔮 메타 뮤즈</button>
           <button type="button" class="ai-pick" data-src="pickle">🥒 피클 AI</button>
           <button type="button" class="ai-pick" data-src="grokbot">🤖 그록봇</button>
+          <button type="button" class="ai-pick" data-src="claude">✳️ 클로드</button>
         </div>
         <div class="room-bar">
           <span id="pchat-status" class="status" aria-live="polite"></span>

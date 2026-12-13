@@ -109,3 +109,10 @@ button { cursor: pointer; }
   .row.me .col { max-width: 90%; }
   .ai-pick { font-size: 12px; padding: 6px 2px; }
 }
+
+/* [검토 수정 2026-12-13] 10분 넘게 답이 없는 대기 */
+.stalled { color: var(--muted); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.stalled .rewake { margin: 0; }
+.avatar.claude { background: #f3d9c9; }
+.name.claude { color: #8a3d17; }
+.bubble.claude { background: #FBEDE4; border-top-left-radius: 4px; }
