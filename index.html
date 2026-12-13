@@ -18,7 +18,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=5">
 </head>
 <body>
   <section id="login" class="screen" hidden>
@@ -62,8 +62,8 @@
         <form id="pchat-form" class="composer">
           <div id="pchat-atts" class="att-pending" aria-live="polite" hidden></div>
           <div class="input-row">
-            <button type="button" id="pchat-attach" class="attach-btn" aria-label="파일 첨부" title="파일 첨부 (붙여넣기·끌어놓기도 돼요, 파일당 5MB·최대 5개)">📎</button>
-            <input type="file" id="pchat-file" class="att-input" multiple hidden>
+            <label for="pchat-file" id="pchat-attach" class="attach-btn" role="button" tabindex="0" aria-label="파일 첨부" title="파일 첨부 (붙여넣기·끌어놓기도 돼요, 파일당 5MB·최대 5개)">📎</label>
+            <input type="file" id="pchat-file" class="att-input" multiple aria-hidden="true" tabindex="-1">
             <textarea id="pchat-text" rows="2"></textarea>
             <button type="submit" class="primary send">보내기</button>
           </div>
@@ -90,8 +90,8 @@
           <p id="helper" class="helper"></p>
           <div id="room-atts" class="att-pending" aria-live="polite" hidden></div>
           <div class="input-row">
-            <button type="button" id="room-attach" class="attach-btn" aria-label="파일 첨부" title="파일 첨부 (붙여넣기·끌어놓기도 돼요, 파일당 5MB·최대 5개)">📎</button>
-            <input type="file" id="room-file" class="att-input" multiple hidden>
+            <label for="room-file" id="room-attach" class="attach-btn" role="button" tabindex="0" aria-label="파일 첨부" title="파일 첨부 (붙여넣기·끌어놓기도 돼요, 파일당 5MB·최대 5개)">📎</label>
+            <input type="file" id="room-file" class="att-input" multiple aria-hidden="true" tabindex="-1">
             <textarea id="room-text" rows="2"></textarea>
             <button type="submit" class="primary send">보내기</button>
           </div>
@@ -101,7 +101,7 @@
   </section>
 
   <script src="config.js"></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=5"></script>
   <script src="https://accounts.google.com/gsi/client" async defer onload="window.__gsiLoaded && window.__gsiLoaded()"></script>
 </body>
 </html>

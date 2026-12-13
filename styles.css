@@ -201,7 +201,8 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 }
 
 /* ===== 파일 첨부 (2026-12-13) — 위의 확대 글씨·테마 값을 그대로 쓴다 ===== */
-.attach-btn { flex: 0 0 auto; width: 50px; border: 1px solid var(--border); background: var(--card); color: var(--text-72); border-radius: 22px; font-size: 22px; line-height: 1; padding: 0; }
+.att-input { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.attach-btn { flex: 0 0 auto; width: 50px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; border: 1px solid var(--border); background: var(--card); color: var(--text-72); border-radius: 22px; font-size: 22px; line-height: 1; padding: 0; }
 .attach-btn:hover { border-color: var(--accent); }
 .composer.dragging .input-row textarea { border-color: var(--accent); border-style: dashed; background: var(--surface-2); }
 .composer.dragging .attach-btn { border-color: var(--accent); }
@@ -235,3 +236,5 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 @media (max-width: 375px) {
   .att-name, .att-file .att-name { max-width: 120px; }
 }
+.composer { position: relative; }
+.input-row { position: relative; }

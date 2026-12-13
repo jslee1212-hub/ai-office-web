@@ -294,7 +294,16 @@
   }
   function setupAttach(prefix) {
     var input = $(prefix + "-file"), form = $(prefix + "-form"), text = $(prefix + "-text");
-    $(prefix + "-attach").addEventListener("click", function () { input.click(); });
+    // <label for="..."> 클릭은 브라우저가 직접 파일 창을 연다(input.click() 을 또 부르면 두 번 뜰 수 있어 두지 않는다).
+    // 키보드(Enter/Space)만 label 에서 파일 창을 열어 준다.
+    var label = $(prefix + "-attach");
+    if (label && label.tagName === "LABEL") {
+      label.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); input.click(); }
+      });
+    } else if (label) {
+      label.addEventListener("click", function () { input.click(); });
+    }
     input.addEventListener("change", function () { addFiles(prefix, input.files); input.value = ""; });
     text.addEventListener("paste", function (ev) {
       var cd = ev.clipboardData;
@@ -643,9 +652,22 @@
 
   // ------------------------------------------------------------ 설치형 앱(PWA)
   var installPrompt = null;
+  var swReloaded = false;
   function setupPwa() {
     if ("serviceWorker" in navigator && location.protocol !== "file:") {
-      try { navigator.serviceWorker.register("sw.js").catch(function () { /* ignore */ }); } catch (e) { /* ignore */ }
+      try {
+        var hadController = !!navigator.serviceWorker.controller;
+        navigator.serviceWorker.addEventListener("controllerchange", function () {
+          // 새 서비스워커가 넘겨받았을 때만 한 번 새로고침(첫 설치 때의 claim 은 건너뜀, 무한 새로고침 금지).
+          if (!hadController) { hadController = true; return; }
+          if (swReloaded) return;
+          swReloaded = true;
+          location.reload();
+        });
+        navigator.serviceWorker.register("sw.js").then(function (reg) {
+          if (reg && reg.update) reg.update().catch(function () { /* ignore */ });
+        }).catch(function () { /* ignore */ });
+      } catch (e) { /* ignore */ }
     }
     window.addEventListener("beforeinstallprompt", function (e) {
       e.preventDefault();
