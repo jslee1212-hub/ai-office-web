@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>AI 비서실</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <section id="login" class="screen" hidden>
+    <div class="login-card">
+      <div class="logo">🏢</div>
+      <h1>AI 비서실</h1>
+      <p class="muted">허용된 구글 계정으로 로그인하세요.</p>
+      <div id="gsi-button"></div>
+      <p id="login-error" class="error" role="alert"></p>
+    </div>
+  </section>
+
+  <section id="app" class="screen" hidden>
+    <header class="topbar">
+      <strong>🏢 AI 비서실</strong>
+      <span id="who" class="muted"></span>
+      <button id="logout" class="ghost" type="button">로그아웃</button>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" role="tab" data-tab="directive" aria-selected="true">비서실 지시</button>
+      <button class="tab" role="tab" data-tab="room" aria-selected="false">에이전트 채팅방</button>
+    </nav>
+
+    <main>
+      <!-- 탭 1: 1회성 지시 -->
+      <section id="tab-directive" class="panel">
+        <form id="directive-form">
+          <label class="field-label" for="target">누구에게 지시할까요?</label>
+          <select id="target">
+            <option value="web">메타 뮤즈</option>
+            <option value="pickle">피클 AI</option>
+          </select>
+          <label class="field-label" for="directive-text">지시 내용 (1회성)</label>
+          <textarea id="directive-text" rows="4" placeholder="한 번만 전달할 지시를 적어 주세요."></textarea>
+          <button type="submit" class="primary">지시 보내기</button>
+        </form>
+        <p id="directive-status" class="status" aria-live="polite"></p>
+        <div id="directive-results" class="results"></div>
+      </section>
+
+      <!-- 탭 2: 에이전트 채팅방 -->
+      <section id="tab-room" class="panel" hidden>
+        <div class="room-bar">
+          <span id="room-status" class="status" aria-live="polite"></span>
+          <button id="clear-btn" class="ghost small" type="button">정리</button>
+        </div>
+        <div id="chat" class="chat" aria-live="polite"></div>
+        <form id="room-form" class="composer">
+          <div class="mode-toggle" role="group" aria-label="전송 방식">
+            <button type="button" id="mode-single" class="mode active" data-mode="single">💬 1회 질문</button>
+            <button type="button" id="mode-meeting" class="mode" data-mode="meeting">🤝 자동 회의</button>
+          </div>
+          <div id="turn-pills" class="pills" role="group" aria-label="회의 턴 수" hidden>
+            <button type="button" class="pill" data-turns="4">4턴</button>
+            <button type="button" class="pill" data-turns="6">6턴</button>
+            <button type="button" class="pill" data-turns="8">8턴</button>
+          </div>
+          <p id="helper" class="helper"></p>
+          <div class="input-row">
+            <textarea id="room-text" rows="2"></textarea>
+            <button type="submit" class="primary send">보내기</button>
+          </div>
+        </form>
+      </section>
+    </main>
+  </section>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer onload="window.__gsiLoaded && window.__gsiLoaded()"></script>
+</body>
+</html>

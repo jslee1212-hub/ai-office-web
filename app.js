@@ -1,0 +1,320 @@
+/* AI 비서실 대시보드. 비밀값 없음: 세션 토큰은 sessionStorage 에만 둔다. */
+(function () {
+  "use strict";
+
+  var CFG = window.AI_OFFICE_CONFIG || {};
+  var BASE = String(CFG.RELAY_URL || "").replace(/\/+$/, "");
+  var SS = window.sessionStorage;
+  var KEY = { session: "aio_session", mode: "aio_mode", turns: "aio_turns", hidden: "aio_hidden", tab: "aio_tab" };
+  var DIRECTIVE_POLL_MS = 25000;
+  var FEED_POLL_MS = 28000;
+
+  var state = { feed: [], shown: {}, timers: [], gsiReady: false, gsiInit: false };
+
+  // ------------------------------------------------------------ helpers
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+  function readJSON(key, fallback) {
+    try { var raw = SS.getItem(key); return raw ? JSON.parse(raw) : fallback; } catch (e) { return fallback; }
+  }
+  function writeJSON(key, value) { try { SS.setItem(key, JSON.stringify(value)); } catch (e) { /* ignore */ } }
+  function timeLabel(iso) {
+    if (!iso) return "";
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return "";
+    return d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+  }
+
+  // ------------------------------------------------------------ view logic (pure, testable)
+  var PREFIX = /^\[자동 회의 \d+\/\d+\]\s*(?:주제\s*:\s*)?/;
+  function stripMeetingPrefix(text) {
+    var out = String(text || "").replace(PREFIX, "");
+    var cut = out.indexOf("\n\n직전 의견:");
+    return (cut >= 0 ? out.slice(0, cut) : out).trim();
+  }
+  function bubbleText(item) {
+    if (item.turn_index === 1 && item.topic) return item.topic;
+    return stripMeetingPrefix(item.message);
+  }
+  function isRelayTurn(item) { return typeof item.turn_index === "number" && item.turn_index >= 2; }
+  function speakerOf(item) { return item.source === "pickle" ? "pickle" : "muse"; }
+  function speakerName(kind) { return kind === "pickle" ? "피클AI" : "메타 뮤즈"; }
+  function relayLabel(item) {
+    return "🤝 회의 " + item.turn_index + "/" + item.max_turns + " · " + speakerName(speakerOf(item)) + "에게 전달 중";
+  }
+  function meetingBadge(item) {
+    return item.meeting_id && item.turn_index ? "회의 " + item.turn_index + "/" + item.max_turns : "";
+  }
+  window.AIOfficeView = { stripMeetingPrefix: stripMeetingPrefix, bubbleText: bubbleText, relayLabel: relayLabel, speakerOf: speakerOf };
+
+  // ------------------------------------------------------------ session
+  function getSession() {
+    var s = readJSON(KEY.session, null);
+    if (!s || !s.token) return null;
+    if (s.expires_at && s.expires_at * 1000 < Date.now()) { SS.removeItem(KEY.session); return null; }
+    return s;
+  }
+  function stopTimers() { state.timers.forEach(clearInterval); state.timers = []; }
+  function showLogin(message) {
+    $("app").hidden = true;
+    $("login").hidden = false;
+    $("login-error").textContent = message || "";
+    initGsi();
+  }
+  function logout(message) {
+    SS.removeItem(KEY.session);
+    stopTimers();
+    state.feed = [];
+    state.shown = {};
+    showLogin(message || "");
+  }
+  window.addEventListener("storage", function () { /* sessionStorage 는 탭마다 독립 */ });
+
+  // ------------------------------------------------------------ api
+  function api(path, options) {
+    options = options || {};
+    var headers = { "Content-Type": "application/json" };
+    var s = getSession();
+    if (s) headers.Authorization = "Bearer " + s.token;
+    return fetch(BASE + path, {
+      method: options.method || "GET",
+      headers: headers,
+      body: options.body ? JSON.stringify(options.body) : undefined,
+    }).then(function (res) {
+      if (res.status === 401) {
+        logout("로그인이 만료되었어요. 다시 로그인해 주세요.");
+        throw new Error("unauthorized");
+      }
+      if (!res.ok) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          var err = new Error("HTTP " + res.status);
+          err.status = res.status;
+          err.detail = data && data.detail;
+          throw err;
+        });
+      }
+      return res.json();
+    });
+  }
+
+  // ------------------------------------------------------------ login (Google Identity Services)
+  function configured() { return CFG.GOOGLE_CLIENT_ID && CFG.GOOGLE_CLIENT_ID.indexOf("YOUR_") !== 0 && BASE && BASE.indexOf("YOUR-") < 0; }
+  function initGsi() {
+    if (state.gsiInit) return;
+    if (!(window.google && window.google.accounts && window.google.accounts.id)) return;
+    if (!configured()) { $("login-error").textContent = "config.js 의 GOOGLE_CLIENT_ID 와 RELAY_URL 을 먼저 설정해 주세요."; return; }
+    state.gsiInit = true;
+    window.google.accounts.id.initialize({ client_id: CFG.GOOGLE_CLIENT_ID, callback: onCredential, auto_select: false });
+    window.google.accounts.id.renderButton($("gsi-button"), { theme: "outline", size: "large", text: "signin_with", locale: "ko", width: 260 });
+  }
+  window.__gsiLoaded = initGsi;
+  function onCredential(response) {
+    $("login-error").textContent = "로그인 확인 중…";
+    fetch(BASE + "/api/auth/google", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ credential: response.credential }),
+    })
+      .then(function (res) {
+        if (res.status === 403) throw new Error("허용되지 않은 계정이에요.");
+        if (!res.ok) throw new Error("로그인에 실패했어요. (" + res.status + ")");
+        return res.json();
+      })
+      .then(function (data) {
+        writeJSON(KEY.session, { token: data.token, email: data.email, expires_at: data.expires_at });
+        startApp();
+      })
+      .catch(function (err) { $("login-error").textContent = err.message || "로그인에 실패했어요."; });
+  }
+
+  // ------------------------------------------------------------ tabs
+  function selectTab(name) {
+    ["directive", "room"].forEach(function (t) { $("tab-" + t).hidden = t !== name; });
+    Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (btn) {
+      var on = btn.getAttribute("data-tab") === name;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    SS.setItem(KEY.tab, name);
+    if (name === "room") { loadFeed(); }
+  }
+
+  // ------------------------------------------------------------ tab 1: 비서실 지시
+  function setDirectiveStatus(text) { $("directive-status").textContent = text || ""; }
+  function sendDirective(ev) {
+    ev.preventDefault();
+    var text = $("directive-text").value.trim();
+    if (!text) { setDirectiveStatus("지시 내용을 입력해 주세요."); return; }
+    var target = $("target").value;
+    var btn = ev.target.querySelector("button[type=submit]");
+    btn.disabled = true;
+    api("/api/muse-chat/send", { method: "POST", body: { message: text, source: target, meeting_turns: 1 } })
+      .then(function () {
+        $("directive-text").value = "";
+        setDirectiveStatus("지시를 보냈어요. 답변이 오면 25초 안에 아래에 나타나요.");
+        pollDirectives();
+      })
+      .catch(function (err) { if (err.message !== "unauthorized") setDirectiveStatus("보내지 못했어요. 잠시 뒤 다시 시도해 주세요."); })
+      .then(function () { btn.disabled = false; });
+  }
+  function renderDirective(item) {
+    var card = el("div", "result");
+    card.appendChild(el("div", "who", speakerName(speakerOf(item)) + " · " + timeLabel(item.replied_at)));
+    card.appendChild(el("div", "q", "지시: " + bubbleText(item)));
+    card.appendChild(el("div", "a", item.reply || ""));
+    $("directive-results").insertBefore(card, $("directive-results").firstChild);
+  }
+  function pollDirectives() {
+    if (!getSession()) return;
+    api("/api/muse-chat/replies?source=web,pickle&limit=50")
+      .then(function (data) {
+        var fresh = (data.items || []).filter(function (i) { return !i.meeting_id && !state.shown[i.id]; });
+        if (!fresh.length) return;
+        fresh.forEach(function (i) { state.shown[i.id] = true; renderDirective(i); });
+        setDirectiveStatus("새 답변 " + fresh.length + "건이 도착했어요.");
+        // 화면에 표시하는 즉시 ack 해서 1회성으로 끝낸다.
+        return api("/api/muse-chat/ack", { method: "POST", body: { ids: fresh.map(function (i) { return i.id; }) } });
+      })
+      .catch(function () { /* 다음 주기에 재시도 */ });
+  }
+
+  // ------------------------------------------------------------ tab 2: 에이전트 채팅방
+  function hiddenIds() { return readJSON(KEY.hidden, []); }
+  function bubbleRow(kind, text, badge, timeText) {
+    var row = el("div", "row " + (kind === "me" ? "me" : kind));
+    if (kind !== "me") row.appendChild(el("div", "avatar " + kind, kind === "pickle" ? "🥒" : "🔮"));
+    var col = el("div", "col");
+    if (kind !== "me") col.appendChild(el("div", "name " + kind, speakerName(kind)));
+    col.appendChild(el("div", "bubble " + kind, text));
+    var meta = el("div", "meta");
+    if (badge) meta.appendChild(el("span", "badge", badge));
+    if (timeText) meta.appendChild(el("span", "", timeText));
+    if (meta.childNodes.length) col.appendChild(meta);
+    row.appendChild(col);
+    return row;
+  }
+  function renderChat() {
+    var chat = $("chat");
+    var nearBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80;
+    var hidden = hiddenIds();
+    var visible = state.feed.filter(function (i) { return hidden.indexOf(i.id) < 0; });
+    chat.textContent = "";
+    if (!visible.length) {
+      chat.appendChild(el("div", "empty", state.feed.length ? "정리된 대화예요. '되돌리기'를 누르면 다시 보여요." : "아직 대화가 없어요. 아래에서 질문이나 회의를 시작해 보세요."));
+    }
+    visible.forEach(function (item) {
+      var badge = meetingBadge(item);
+      if (isRelayTurn(item)) {
+        var line = el("div", "relay-line");
+        line.appendChild(el("span", "badge", relayLabel(item)));
+        chat.appendChild(line);
+      } else {
+        chat.appendChild(bubbleRow("me", bubbleText(item), badge, timeLabel(item.created_at)));
+      }
+      if (item.status === "done" && item.reply) {
+        chat.appendChild(bubbleRow(speakerOf(item), item.reply, badge, timeLabel(item.replied_at)));
+      }
+    });
+    var anyPending = state.feed.some(function (i) { return i.status === "pending"; });
+    $("room-status").textContent = anyPending ? "다음 답변을 기다려요" : "";
+    $("clear-btn").textContent = hidden.length ? "되돌리기" : "정리";
+    if (nearBottom || state.forceScroll) { chat.scrollTop = chat.scrollHeight; state.forceScroll = false; }
+  }
+  function loadFeed() {
+    if (!getSession()) return Promise.resolve();
+    return api("/api/agent-chat/feed")
+      .then(function (data) { state.feed = data.items || []; renderChat(); })
+      .catch(function () { /* 다음 주기에 재시도 */ });
+  }
+  // 정리·되돌리기는 이 브라우저 화면만 바꾼다. 서버 데이터는 지우지 않는다.
+  function toggleClear() {
+    if (hiddenIds().length) writeJSON(KEY.hidden, []);
+    else writeJSON(KEY.hidden, state.feed.map(function (i) { return i.id; }));
+    renderChat();
+  }
+
+  // composer: 1회 질문 / 자동 회의
+  function mode() { return SS.getItem(KEY.mode) === "meeting" ? "meeting" : "single"; }
+  function turns() { var n = parseInt(SS.getItem(KEY.turns), 10); return [4, 6, 8].indexOf(n) >= 0 ? n : 4; }
+  function renderComposer() {
+    var m = mode(), n = turns();
+    Array.prototype.forEach.call(document.querySelectorAll(".mode"), function (b) {
+      var on = b.getAttribute("data-mode") === m;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    $("turn-pills").hidden = m !== "meeting";
+    Array.prototype.forEach.call(document.querySelectorAll(".pill"), function (b) {
+      var on = parseInt(b.getAttribute("data-turns"), 10) === n;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    if (m === "meeting") {
+      $("helper").textContent = n + "턴 동안 메타 뮤즈와 피클AI가 번갈아 의견을 이어 가요. 주제를 적어 주세요.";
+      $("room-text").placeholder = "회의 주제를 입력하세요 (" + n + "턴 자동 회의)";
+    } else {
+      $("helper").textContent = "메타 뮤즈에게 한 번만 질문해요. 답변은 이 방에 나타나요.";
+      $("room-text").placeholder = "메타 뮤즈에게 물어볼 내용을 입력하세요";
+    }
+  }
+  function sendRoom(ev) {
+    ev.preventDefault();
+    var text = $("room-text").value.trim();
+    if (!text) return;
+    var btn = ev.target.querySelector("button[type=submit]");
+    btn.disabled = true;
+    var body = { message: text, source: "agent-room", meeting_turns: mode() === "meeting" ? turns() : 1 };
+    api("/api/muse-chat/send", { method: "POST", body: body })
+      .then(function () { $("room-text").value = ""; state.forceScroll = true; return loadFeed(); })
+      .catch(function (err) { if (err.message !== "unauthorized") $("room-status").textContent = "보내지 못했어요. 잠시 뒤 다시 시도해 주세요."; })
+      .then(function () { btn.disabled = false; });
+  }
+
+  // ------------------------------------------------------------ boot
+  function startApp() {
+    var s = getSession();
+    if (!s) { showLogin(""); return; }
+    $("login").hidden = true;
+    $("app").hidden = false;
+    $("who").textContent = s.email || "";
+    stopTimers();
+    renderComposer();
+    selectTab(SS.getItem(KEY.tab) === "room" ? "room" : "directive");
+    pollDirectives();
+    loadFeed();
+    state.timers.push(setInterval(pollDirectives, DIRECTIVE_POLL_MS));
+    state.timers.push(setInterval(loadFeed, FEED_POLL_MS));
+  }
+
+  function bind() {
+    $("logout").addEventListener("click", function () { logout(""); });
+    Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (b) {
+      b.addEventListener("click", function () { selectTab(b.getAttribute("data-tab")); });
+    });
+    $("directive-form").addEventListener("submit", sendDirective);
+    $("room-form").addEventListener("submit", sendRoom);
+    $("clear-btn").addEventListener("click", toggleClear);
+    Array.prototype.forEach.call(document.querySelectorAll(".mode"), function (b) {
+      b.addEventListener("click", function () { SS.setItem(KEY.mode, b.getAttribute("data-mode")); renderComposer(); });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll(".pill"), function (b) {
+      b.addEventListener("click", function () { SS.setItem(KEY.turns, b.getAttribute("data-turns")); renderComposer(); });
+    });
+    $("room-text").addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { $("room-form").requestSubmit(); }
+    });
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden && getSession()) { pollDirectives(); loadFeed(); }
+    });
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    bind();
+    if (getSession()) startApp(); else showLogin("");
+  });
+})();
