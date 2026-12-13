@@ -4,5 +4,5 @@
 // RELAY_SHARED_KEY(API 키)는 절대 여기에 넣지 않습니다. 대시보드는 구글 로그인 세션만 씁니다.
 window.AI_OFFICE_CONFIG = {
   GOOGLE_CLIENT_ID: "321288514985-ea0vqclg14vi6u641q71h1objat2rklj.apps.googleusercontent.com",
-  RELAY_URL: "https://YOUR-RELAY-SERVICE.onrender.com",
+  RELAY_URL: "https://ai-office-relay-726w.onrender.com",
 };
