@@ -37,7 +37,7 @@ button, select, textarea { font: inherit; color: inherit; }
 .tab.active { color: var(--ink); border-bottom-color: var(--yellow); }
 main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .panel { flex: 1; min-height: 0; padding: 12px; display: flex; flex-direction: column; overflow-y: auto; }
-#tab-room { padding: 0; overflow: hidden; }
+#tab-room, #tab-chat { padding: 0; overflow: hidden; }
 
 .field-label { display: block; font-weight: 600; margin: 12px 0 6px; font-size: 13px; }
 select, textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: #fff; }
@@ -66,15 +66,21 @@ button { cursor: pointer; }
 .avatar { flex: 0 0 34px; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 18px; }
 .avatar.pickle { background: #a8e6c3; }
 .avatar.muse { background: #cfc4f5; }
+.avatar.grokbot { background: #c9dcf7; }
 .col { display: flex; flex-direction: column; min-width: 0; max-width: calc(100% - 44px); }
 .row.me .col { max-width: 85%; align-items: flex-end; }
 .name { font-size: 12px; font-weight: 700; margin: 0 4px 2px; }
 .name.pickle { color: var(--mint-ink); }
 .name.muse { color: var(--lavender-ink); }
+.name.grokbot { color: #1f3f73; }
 .bubble { padding: 9px 12px; border-radius: 16px; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; box-shadow: 0 1px 1px rgba(0,0,0,.06); }
 .bubble.me { background: var(--yellow); border-top-right-radius: 4px; }
 .bubble.pickle { background: var(--mint); border-top-left-radius: 4px; }
 .bubble.muse { background: var(--lavender); border-top-left-radius: 4px; }
+.bubble.grokbot { background: #E1ECFB; border-top-left-radius: 4px; }
+.ai-picker { display: flex; gap: 6px; padding: 8px 10px; background: #fff; border-bottom: 1px solid var(--line); }
+.ai-pick { flex: 1; min-width: 0; border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 6px 4px; font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-pick.active { background: var(--yellow); border-color: var(--yellow); color: #191600; }
 .meta { display: flex; gap: 6px; align-items: center; margin: 3px 4px 0; font-size: 11px; color: #5d6676; }
 .badge { display: inline-block; background: rgba(255,255,255,.75); border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 600; color: #3a4252; }
 .relay-line { align-self: center; text-align: center; max-width: 100%; }
@@ -101,4 +107,5 @@ button { cursor: pointer; }
   .topbar { padding: 8px; }
   .panel { padding: 10px; }
   .row.me .col { max-width: 90%; }
+  .ai-pick { font-size: 12px; padding: 6px 2px; }
 }
