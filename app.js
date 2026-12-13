@@ -405,7 +405,27 @@
     state.timers.push(setInterval(loadFeed, FEED_POLL_MS));
   }
 
+  // ------------------------------------------------------------ theme (애플 블랙/라이트)
+  function currentTheme() {
+    var t = document.documentElement.getAttribute("data-theme");
+    if (t === "light" || t === "dark") return t;
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  }
+  function renderThemeButton() {
+    var dark = currentTheme() === "dark";
+    $("theme-toggle").textContent = dark ? "☀️" : "🌙";
+    $("theme-toggle").title = dark ? "라이트로 보기" : "다크로 보기";
+  }
+  function toggleTheme() {
+    var next = currentTheme() === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    try { localStorage.setItem("biseosil-theme", next); } catch (e) { /* ignore */ }
+    renderThemeButton();
+  }
+
   function bind() {
+    $("theme-toggle").addEventListener("click", toggleTheme);
+    renderThemeButton();
     $("logout").addEventListener("click", function () { logout(""); });
     Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (b) {
       b.addEventListener("click", function () { selectTab(b.getAttribute("data-tab")); });
