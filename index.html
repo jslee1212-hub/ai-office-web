@@ -18,7 +18,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="styles.css?v=10">
+  <link rel="stylesheet" href="styles.css?v=11">
 </head>
 <body>
   <section id="login" class="screen" hidden>
@@ -43,6 +43,7 @@
     <nav class="tabs" role="tablist">
       <button class="tab active" role="tab" data-tab="chat" aria-selected="true">개별 대화</button>
       <button class="tab" role="tab" data-tab="room" aria-selected="false">자동 회의</button>
+      <button class="tab" role="tab" data-tab="work" aria-selected="false">업무</button>
     </nav>
 
     <main>
@@ -106,11 +107,29 @@
           </div>
         </form>
       </section>
+
+      <!-- 탭 4: 업무 대장 (3단계: 원본은 릴레이 DB, 현황판에는 그록봇이 요약만 반영) -->
+      <section id="tab-work" class="panel" hidden>
+        <div id="work-filters" class="pills work-filters" role="group" aria-label="업무 거르기"></div>
+        <span id="work-status" class="status" aria-live="polite"></span>
+        <div id="work-list" class="work-list"></div>
+        <form id="work-form" class="composer work-form">
+          <div class="input-row">
+            <input id="work-title" class="work-title" maxlength="200" placeholder="새 일 (예: 주간 골프 일정 정리)" aria-label="새 일 제목">
+            <button type="submit" id="work-add" class="primary send">등록</button>
+          </div>
+          <div class="work-opts">
+            <select id="work-owner" aria-label="담당"></select>
+            <input id="work-due" type="date" aria-label="기한">
+          </div>
+          <p class="helper">계좌번호·금액·주소·비밀번호는 적지 마세요. 완료는 확인한 근거가 있을 때만.</p>
+        </form>
+      </section>
     </main>
   </section>
 
   <script src="config.js"></script>
-  <script src="app.js?v=10"></script>
+  <script src="app.js?v=11"></script>
   <script src="https://accounts.google.com/gsi/client" async defer onload="window.__gsiLoaded && window.__gsiLoaded()"></script>
 </body>
 </html>

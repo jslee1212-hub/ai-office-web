@@ -20,7 +20,7 @@
     { id: "claude", name: "클로드", short: "클로드", emoji: "✳️", wake: "trigger", app_url: "https://claude.ai/", chat: true, meeting: true, configured: true, est_turn_sec: 90, skip_after_sec: 900 }
   ];
   var DEFAULT_MEETING_META = { max_turns: 30, turn_options: [4, 8, 12, 20, 30], default_turns: 8, min_participants: 2, max_participants: 6 };
-  var TABS = ["chat", "room"]; // 비서실 지시 탭은 2026-12-13 없앰(개별 대화로 통합)
+  var TABS = ["chat", "room", "work"]; // 비서실 지시 탭은 2026-12-13 없앰(개별 대화로 통합)
 
   var state = { timers: [], gsiReady: false, gsiInit: false, chat: [], chatTimer: null, chatSeq: 0,
     agents: DEFAULT_AGENTS, meetingMeta: DEFAULT_MEETING_META, meetings: [], meetTimer: null, meetSeq: 0, forceSetup: false };
@@ -222,6 +222,7 @@
     SS.setItem(KEY.tab, name);
     if (name === "room") { renderSetup(); loadMeetings(); } else { stopMeetPoll(); }
     if (name === "chat") { renderPicker(); state.chat = []; renderPchat(); loadChat(true); } else { stopChatPoll(); }
+    if (name === "work") { renderWorkForm(); loadWork(); }
   }
 
 
@@ -925,6 +926,128 @@
       .then(function () { btn.disabled = false; });
   }
 
+  // ------------------------------------------------------------ 업무 대장 (3단계 2026-12-14, 원본은 릴레이 DB)
+  var WORK_STATUS = { todo: "대기", doing: "진행", checking: "확인 중", done: "완료", failed: "실패", held: "보류" };
+  var WORK_FILTERS = [["open", "진행 중"], ["checking", "확인 필요"], ["all", "전체"]];
+  var work = { filter: "open", tasks: [], counts: {}, open: {} };
+  function ownerLabel(o) {
+    if (!o) return "담당 없음";
+    var a = agentById(o);
+    return a ? (a.short || a.name) : (o === "chief" ? "비서실장" : o === "jason" ? "제이슨" : o);
+  }
+  function renderWorkForm() {
+    var sel = $("work-owner");
+    if (sel.options.length) return;
+    [["", "담당(나중에)"], ["chief", "비서실장"], ["jason", "제이슨"]].concat(
+      state.agents.filter(function (a) { return a.id !== "claude"; }).map(function (a) { return [a.id, a.short || a.name]; })
+    ).forEach(function (o) { var op = el("option", "", o[1]); op.value = o[0]; sel.appendChild(op); });
+  }
+  function renderWorkFilters() {
+    var box = $("work-filters");
+    box.textContent = "";
+    WORK_FILTERS.forEach(function (f) {
+      var n = f[0] === "open" ? ["todo", "doing", "checking", "held"].reduce(function (s, k) { return s + (work.counts[k] || 0); }, 0)
+        : f[0] === "checking" ? (work.counts.checking || 0) : null;
+      var b = el("button", "pill" + (work.filter === f[0] ? " active" : ""), f[1] + (n != null ? " " + n : ""));
+      b.type = "button";
+      b.addEventListener("click", function () { work.filter = f[0]; loadWork(); });
+      box.appendChild(b);
+    });
+  }
+  function dayTimeLabel(iso) {
+    var d = new Date(iso || "");
+    if (isNaN(d.getTime())) return "";
+    return (d.getMonth() + 1) + "/" + d.getDate() + " " + timeLabel(iso);
+  }
+  function loadWork() {
+    $("work-status").textContent = "불러오는 중…";
+    return api("/api/muse-chat/ledger?status=" + encodeURIComponent(work.filter) + "&limit=100")
+      .then(function (data) {
+        work.tasks = data.tasks || [];
+        work.counts = data.counts || {};
+        $("work-status").textContent = data.store === "file" ? "임시 저장소(파일)로 동작 중 — DB 연결 확인 필요" : "";
+        renderWork();
+      })
+      .catch(function (err) {
+        $("work-status").textContent = err.status === 503 ? "업무 대장(DB)에 잠시 연결이 안 돼요. 조금 뒤 다시 열어 주세요." : "업무 대장을 못 불러왔어요.";
+      });
+  }
+  function workCall(id, body, note) {
+    return api("/api/muse-chat/ledger/" + encodeURIComponent(id) + "/update", { method: "POST", body: body })
+      .then(function () { $("work-status").textContent = note || "저장했어요."; return loadWork(); })
+      .catch(function (err) { $("work-status").textContent = "저장 못 했어요" + (err.detail ? ": " + err.detail : "."); });
+  }
+  function renderWork() {
+    renderWorkFilters();
+    var list = $("work-list");
+    list.textContent = "";
+    if (!work.tasks.length) {
+      list.appendChild(el("div", "empty", work.filter === "open" ? "진행 중인 일이 없어요. 아래에서 새 일을 적거나 비서실장(메인 창)에 맡겨 보세요." : "해당하는 일이 없어요."));
+      return;
+    }
+    work.tasks.forEach(function (t) {
+      var card = el("div", "task st-" + t.status);
+      var head = el("div", "task-head");
+      head.appendChild(el("span", "task-st st-" + t.status, WORK_STATUS[t.status] || t.status));
+      head.appendChild(el("span", "task-id", t.id));
+      card.appendChild(head);
+      card.appendChild(el("div", "task-title", t.title));
+      var meta = [ownerLabel(t.owner)];
+      if (t.due) meta.push("기한 " + t.due);
+      meta.push((t.created_by === "chief" ? "비서실장" : "제이슨") + " 등록 · " + dayTimeLabel(t.created_at));
+      card.appendChild(el("div", "task-meta", meta.join(" · ")));
+      if (t.approval) card.appendChild(el("div", "approval", "제이슨 승인 필요: " + t.approval));
+      var more = el("div", "task-more");
+      more.hidden = !work.open[t.id];
+      if (t.request) more.appendChild(el("div", "task-req", t.request));
+      if (t.evidence && t.evidence.length) {
+        more.appendChild(el("div", "task-sub", "확인한 근거"));
+        t.evidence.slice(-5).forEach(function (e) { more.appendChild(el("div", "task-ev", "· " + e.text + " (" + (e.by === "chief" ? "비서실장" : "제이슨") + ")")); });
+      }
+      var links = t.links || {};
+      var nl = (links.item_ids || []).length + (links.meeting_ids || []).length;
+      if (nl) more.appendChild(el("div", "task-sub", "연결된 배정·회의 " + nl + "건"));
+      var row = el("div", "task-actions");
+      var sel = el("select", "task-select");
+      Object.keys(WORK_STATUS).forEach(function (k) { var op = el("option", "", WORK_STATUS[k]); op.value = k; op.selected = k === t.status; sel.appendChild(op); });
+      sel.setAttribute("aria-label", t.id + " 상태 바꾸기");
+      sel.addEventListener("change", function () { workCall(t.id, { status: sel.value }, t.id + " → " + WORK_STATUS[sel.value]); });
+      var ev = el("input", "task-input");
+      ev.placeholder = "확인한 근거·메모 추가";
+      ev.maxLength = 2000;
+      var add = el("button", "ghost small", "추가");
+      add.type = "button";
+      add.addEventListener("click", function () { if (ev.value.trim()) workCall(t.id, { evidence: ev.value.trim() }, "근거를 남겼어요."); });
+      row.appendChild(sel); row.appendChild(ev); row.appendChild(add);
+      more.appendChild(row);
+      card.appendChild(more);
+      card.addEventListener("click", function (e) {
+        if (e.target.closest(".task-actions")) return;
+        work.open[t.id] = !work.open[t.id];
+        more.hidden = !work.open[t.id];
+      });
+      list.appendChild(card);
+    });
+  }
+  function submitWork(e) {
+    e.preventDefault();
+    var title = $("work-title").value.trim();
+    if (!title) return;
+    var body = { title: title };
+    if ($("work-owner").value) body.owner = $("work-owner").value;
+    if ($("work-due").value) body.due = $("work-due").value;
+    $("work-add").disabled = true;
+    api("/api/muse-chat/ledger", { method: "POST", body: body })
+      .then(function (data) {
+        $("work-title").value = ""; $("work-due").value = "";
+        work.filter = "open";
+        $("work-status").textContent = data.task.id + " 등록했어요.";
+        return loadWork();
+      })
+      .catch(function (err) { $("work-status").textContent = "등록 못 했어요" + (err.detail ? ": " + err.detail : "."); })
+      .then(function () { $("work-add").disabled = false; });
+  }
+
   // ------------------------------------------------------------ boot
   function startApp() {
     var s = getSession();
@@ -1050,8 +1173,9 @@
     }
     enterToSend("pchat-text", "pchat-form");
     enterToSend("room-text", "room-form");
+    $("work-form").addEventListener("submit", submitWork);
     document.addEventListener("visibilitychange", function () {
-      if (!document.hidden && getSession()) { if (!$("tab-room").hidden) loadMeetings(); if (!$("tab-chat").hidden) loadChat(false); }
+      if (!document.hidden && getSession()) { if (!$("tab-room").hidden) loadMeetings(); if (!$("tab-chat").hidden) loadChat(false); if (!$("tab-work").hidden) loadWork(); }
     });
   }
 
