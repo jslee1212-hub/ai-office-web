@@ -238,3 +238,34 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 }
 .composer { position: relative; }
 .input-row { position: relative; }
+
+/* ===== [2단계] 자동 회의: 참가자 칩·컨트롤·결론 카드 ===== */
+.meeting-pick { flex: 1; min-width: 0; max-width: 100%; padding: 7px 12px; border-radius: var(--radius-pill); border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 14px; }
+.meeting-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 16px 8px; border-bottom: 1px solid var(--chat-border); }
+.meeting-controls .status { flex: 1; min-width: 0; }
+.ctl-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.danger { color: var(--error) !important; }
+.meeting-setup { display: flex; flex-direction: column; gap: 8px; margin-bottom: 6px; }
+.setup-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.setup-label { font-size: 13px; color: var(--muted); min-width: 42px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: var(--radius-pill); border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 14px; }
+.chip.active { background: var(--agent-active-bg); color: var(--agent-active-text); border-color: transparent; }
+.chip.off { opacity: 0.55; }
+.chip-no { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 11px; font-weight: 600; }
+.meeting-setup .pill { white-space: nowrap; }
+.summarizer { padding: 6px 10px; border-radius: var(--radius-pill); border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 14px; }
+.ai-pick.off { opacity: 0.55; }
+.relay-line.quiet .badge { opacity: 0.7; }
+.relay-line.warn .badge { color: var(--error); }
+.conclusion { margin: 4px 0 12px; padding: 14px 16px; border-radius: var(--radius-card); background: var(--card); border: 1px solid var(--border); }
+.conclusion-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; font-size: 15px; }
+.conclusion-head .muted { font-size: 12px; }
+.conclusion-summary { margin: 8px 0 4px; font-size: 15px; }
+.conclusion-title { margin-top: 8px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.conclusion ul { margin: 2px 0 0; padding-left: 20px; font-size: 14px; }
+.conclusion .approval { margin-top: 10px; display: inline-block; padding: 4px 10px; border-radius: var(--radius-pill); background: var(--surface-2); color: var(--error); font-size: 13px; font-weight: 600; }
+@media (max-width: 480px) {
+  .setup-label { min-width: 0; }
+  .meeting-controls { padding: 6px 12px 8px; }
+}

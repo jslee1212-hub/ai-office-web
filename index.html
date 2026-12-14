@@ -18,7 +18,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="styles.css?v=5">
+  <link rel="stylesheet" href="styles.css?v=6">
 </head>
 <body>
   <section id="login" class="screen" hidden>
@@ -48,12 +48,8 @@
     <main>
       <!-- 탭 2: 개별 대화 (AI 별 1:1 대화) -->
       <section id="tab-chat" class="panel">
-        <div class="ai-picker" role="group" aria-label="대화할 AI">
-          <button type="button" class="ai-pick" data-src="web">🔮 메타 뮤즈</button>
-          <button type="button" class="ai-pick" data-src="pickle">🥒 피클 AI</button>
-          <button type="button" class="ai-pick" data-src="grokbot">🤖 그록봇</button>
-          <button type="button" class="ai-pick" data-src="claude">✳️ 클로드</button>
-        </div>
+        <!-- 비서 버튼은 릴레이의 비서 명부(/api/agents)로 그린다. 새 비서를 붙이면 여기 저절로 생긴다. -->
+        <div id="ai-picker" class="ai-picker" role="group" aria-label="대화할 AI"></div>
         <div class="room-bar">
           <span id="pchat-status" class="status" aria-live="polite"></span>
           <a id="open-app" class="ghost small open-app" href="#" target="_blank" rel="noopener noreferrer" hidden>원래 앱 열기 ↗</a>
@@ -62,7 +58,7 @@
         <form id="pchat-form" class="composer">
           <div id="pchat-atts" class="att-pending" aria-live="polite" hidden></div>
           <div class="input-row">
-            <label for="pchat-file" id="pchat-attach" class="attach-btn" role="button" tabindex="0" aria-label="파일 첨부" title="파일 첨부 (붙여넣기·끌어놓기도 돼요, 파일당 5MB·최대 5개)">📎</label>
+            <label for="pchat-file" id="pchat-attach" class="attach-btn" role="button" tabindex="0" aria-label="파일 첨부" title="파일 첨부 (붙여넣기·끌어놓기도 돼요, 파일당 5MB·최대 5개, 임시 보관)">📎</label>
             <input type="file" id="pchat-file" class="att-input" multiple aria-hidden="true" tabindex="-1">
             <textarea id="pchat-text" rows="2"></textarea>
             <button type="submit" class="primary send">보내기</button>
@@ -70,30 +66,43 @@
         </form>
       </section>
 
-      <!-- 탭 3: 자동 회의 (에이전트 채팅방) -->
+      <!-- 탭 3: 자동 회의 (2단계: 참가자 선택 · 턴 30까지 · 연장/마무리/멈춤 · 결론 카드) -->
       <section id="tab-room" class="panel" hidden>
         <div class="room-bar">
+          <select id="meeting-pick" class="meeting-pick" aria-label="회의 고르기"></select>
+          <button id="new-meeting" class="ghost small" type="button">＋ 새 회의</button>
+        </div>
+        <div id="meeting-controls" class="meeting-controls" hidden>
           <span id="room-status" class="status" aria-live="polite"></span>
-          <button id="clear-btn" class="ghost small" type="button">정리</button>
+          <span class="ctl-buttons">
+            <button id="m-extend" class="ghost small" type="button">+4 연장</button>
+            <button id="m-wrap" class="ghost small" type="button">마무리</button>
+            <button id="m-stop" class="ghost small danger" type="button">멈춤</button>
+          </span>
         </div>
         <div id="chat" class="chat" aria-live="polite"></div>
         <form id="room-form" class="composer">
-          <div class="mode-toggle" role="group" aria-label="전송 방식">
-            <button type="button" id="mode-single" class="mode active" data-mode="single">💬 1회 질문</button>
-            <button type="button" id="mode-meeting" class="mode" data-mode="meeting">🤝 자동 회의</button>
-          </div>
-          <div id="turn-pills" class="pills" role="group" aria-label="회의 턴 수" hidden>
-            <button type="button" class="pill" data-turns="4">4턴</button>
-            <button type="button" class="pill" data-turns="6">6턴</button>
-            <button type="button" class="pill" data-turns="8">8턴</button>
+          <div id="meeting-setup" class="meeting-setup">
+            <div class="setup-row">
+              <span class="setup-label">참가자</span>
+              <div id="part-chips" class="chips" role="group" aria-label="회의 참가자(누른 순서대로 발언)"></div>
+            </div>
+            <div class="setup-row">
+              <span class="setup-label">턴</span>
+              <div id="turn-pills" class="pills" role="group" aria-label="회의 턴 수"></div>
+            </div>
+            <div class="setup-row">
+              <label class="setup-label" for="summarizer">정리</label>
+              <select id="summarizer" class="summarizer" aria-label="결론 카드 정리 담당"></select>
+            </div>
           </div>
           <p id="helper" class="helper"></p>
           <div id="room-atts" class="att-pending" aria-live="polite" hidden></div>
           <div class="input-row">
-            <label for="room-file" id="room-attach" class="attach-btn" role="button" tabindex="0" aria-label="파일 첨부" title="파일 첨부 (붙여넣기·끌어놓기도 돼요, 파일당 5MB·최대 5개)">📎</label>
+            <label for="room-file" id="room-attach" class="attach-btn" role="button" tabindex="0" aria-label="파일 첨부" title="파일 첨부 (붙여넣기·끌어놓기도 돼요, 파일당 5MB·최대 5개, 임시 보관)">📎</label>
             <input type="file" id="room-file" class="att-input" multiple aria-hidden="true" tabindex="-1">
             <textarea id="room-text" rows="2"></textarea>
-            <button type="submit" class="primary send">보내기</button>
+            <button type="submit" id="room-send" class="primary send">시작</button>
           </div>
         </form>
       </section>
@@ -101,7 +110,7 @@
   </section>
 
   <script src="config.js"></script>
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
   <script src="https://accounts.google.com/gsi/client" async defer onload="window.__gsiLoaded && window.__gsiLoaded()"></script>
 </body>
 </html>

@@ -6,18 +6,25 @@
   var BASE = String(CFG.RELAY_URL || "").replace(/\/+$/, "");
   var SS = window.sessionStorage; // 탭·화면 상태(모드, 턴 수, 탭 선택, 정리 목록)
   var LS = (function () { try { var ls = window.localStorage; ls.getItem("aio_probe"); return ls; } catch (e) { return SS; } })();
-  var KEY = { session: "aio_session", mode: "aio_mode", turns: "aio_turns", hidden: "aio_hidden", tab: "aio_tab", chatSrc: "aio_chat_src" };
+  var KEY = { session: "aio_session", tab: "aio_tab", chatSrc: "aio_chat_src", parts: "aio_parts", mturns: "aio_mturns", summ: "aio_summ", view: "aio_meeting_view" };
   var STALE_MS = 10 * 60 * 1000; // [검토 수정] 10분 넘게 답이 없으면 '멈춤'으로 보여 준다
-  var FEED_POLL_MS = 28000;
   var CHAT_FAST_MS = 4000;   // 개별 대화: 답을 기다리는 동안
   var CHAT_SLOW_MS = 20000;  // 개별 대화: 기다리는 답이 없을 때
-  var CHAT_SOURCES = ["web", "pickle", "grokbot", "claude"];
-  var WAKE_SOURCES = ["grokbot", "claude"]; // 사람이 '다시 깨우기'를 누를 수 있는 AI
-  // 웹 버전이 있는 AI 만 '원래 앱 열기'(새 탭). 피클·그록봇은 전용 앱이라 버튼 없음.
-  var APP_URLS = { web: "https://muse.ai/", claude: "https://claude.ai/" };
+  var MEET_FAST_MS = 5000;    // 자동 회의: 진행 중인 회의를 보고 있을 때
+  var MEET_SLOW_MS = 30000;   // 자동 회의: 진행 중인 회의가 없을 때
+  var REWAKE_AFTER_SEC = 600; // 깨우는 비서(그록봇·클로드)는 10분 뒤부터 '다시 깨우기'
+  // [2단계] 비서 목록은 릴레이 /api/agents(비서 명부)에서 받는다. 못 받으면 아래 기본값으로 동작.
+  var DEFAULT_AGENTS = [
+    { id: "web", name: "메타 뮤즈", short: "뮤즈", emoji: "🔮", wake: "poll", app_url: "https://muse.ai/", chat: true, meeting: true, configured: true, est_turn_sec: 90, skip_after_sec: 420 },
+    { id: "pickle", name: "피클 AI", short: "피클", emoji: "🥒", wake: "poll", app_url: null, chat: true, meeting: true, configured: true, est_turn_sec: 210, skip_after_sec: 900 },
+    { id: "grokbot", name: "그록봇", short: "그록봇", emoji: "🤖", wake: "webhook", app_url: null, chat: true, meeting: true, configured: true, est_turn_sec: 90, skip_after_sec: 900 },
+    { id: "claude", name: "클로드", short: "클로드", emoji: "✳️", wake: "trigger", app_url: "https://claude.ai/", chat: true, meeting: true, configured: true, est_turn_sec: 90, skip_after_sec: 900 }
+  ];
+  var DEFAULT_MEETING_META = { max_turns: 30, turn_options: [4, 8, 12, 20, 30], default_turns: 8, min_participants: 2, max_participants: 6 };
   var TABS = ["chat", "room"]; // 비서실 지시 탭은 2026-12-13 없앰(개별 대화로 통합)
 
-  var state = { feed: [], shown: {}, timers: [], gsiReady: false, gsiInit: false, chat: [], chatTimer: null, chatSeq: 0 };
+  var state = { timers: [], gsiReady: false, gsiInit: false, chat: [], chatTimer: null, chatSeq: 0,
+    agents: DEFAULT_AGENTS, meetingMeta: DEFAULT_MEETING_META, meetings: [], meetTimer: null, meetSeq: 0, forceSetup: false };
 
   // ------------------------------------------------------------ helpers
   function $(id) { return document.getElementById(id); }
@@ -39,34 +46,56 @@
   }
 
   // ------------------------------------------------------------ view logic (pure, testable)
-  var PREFIX = /^\[자동 회의 \d+\/\d+\]\s*(?:주제\s*:\s*)?/;
-  function stripMeetingPrefix(text) {
-    var out = String(text || "").replace(PREFIX, "");
-    var cut = out.indexOf("\n\n직전 의견:");
-    return (cut >= 0 ? out.slice(0, cut) : out).trim();
+  function agentById(id) {
+    if (id === "agent-room") id = "web";
+    for (var i = 0; i < state.agents.length; i++) if (state.agents[i].id === id) return state.agents[i];
+    return null;
   }
-  function bubbleText(item) {
-    if (item.turn_index === 1 && item.topic) return item.topic;
-    return stripMeetingPrefix(item.message);
+  function chatAgents() { return state.agents.filter(function (a) { return a.chat; }); }
+  function meetingAgents() { return state.agents.filter(function (a) { return a.meeting; }); }
+  function kindOfSource(src) { return src === "agent-room" ? "web" : src; }
+  function speakerName(kind) {
+    if (kind === "jason") return "재성님";
+    var a = agentById(kind);
+    return a ? a.name : String(kind || "");
   }
-  function isRelayTurn(item) { return typeof item.turn_index === "number" && item.turn_index >= 2; }
-  function kindOfSource(src) { return src === "pickle" || src === "grokbot" || src === "claude" ? src : "muse"; }
-  function speakerOf(item) { return kindOfSource(item.source); }
-  function speakerName(kind) { return { pickle: "피클AI", grokbot: "그록봇", claude: "클로드" }[kind] || "메타 뮤즈"; }
-  function speakerObj(kind) { return { grokbot: "그록봇을", claude: "클로드를" }[kind] || speakerName(kind) + "을(를)"; }
-  function speakerIcon(kind) { return { pickle: "🥒", grokbot: "🤖", claude: "✳️" }[kind] || "🔮"; }
-  function relayLabel(item) {
-    return "🤝 회의 " + item.turn_index + "/" + item.max_turns + " · " + speakerName(speakerOf(item)) + "에게 전달 중";
+  function speakerShort(kind) {
+    if (kind === "jason") return "재성님";
+    var a = agentById(kind);
+    return a ? (a.short || a.name) : String(kind || "");
   }
+  function speakerIcon(kind) { var a = agentById(kind); return a && a.emoji ? a.emoji : "🤖"; }
+  function hasBatchim(word) {
+    var c = String(word || "").charCodeAt(String(word || "").length - 1);
+    return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 !== 0;
+  }
+  function withJosa(word, pair) { return word + (hasBatchim(word) ? pair[0] : pair[1]); }
+  function speakerObj(kind) { return withJosa(speakerName(kind), ["을", "를"]); }
+  function canRewake(kind) { var a = agentById(kind); return !!a && (a.wake === "webhook" || a.wake === "trigger"); }
+  function cssKind(kind) { return kind === "web" ? "muse" : String(kind || "").replace(/[^a-z0-9_-]/g, ""); }
   function ageMs(item) {
     var t = Date.parse(item.created_at || "");
     return isNaN(t) ? 0 : Date.now() - t;
   }
   function isStale(item) { return item.status === "pending" && ageMs(item) >= STALE_MS; }
-  function meetingBadge(item) {
-    return item.meeting_id && item.turn_index ? "회의 " + item.turn_index + "/" + item.max_turns : "";
+  var END_REASON = { max_turns: "정한 턴을 다 썼어요", all_pass: "모두 더 보탤 말이 없었어요", consensus: "합의했어요",
+    wrapped_by_user: "재성님이 마무리했어요", stopped_by_user: "재성님이 멈췄어요", too_many_skips: "응답 없는 비서가 많아 끝냈어요" };
+  // 회의 예상 시간·깨우는 횟수(대략치)
+  function meetingEstimate(parts, turns, summarizer) {
+    if (!parts.length) return null;
+    var secs = 0, wakes = {};
+    for (var t = 0; t < turns; t++) {
+      var who = parts[t % parts.length];
+      var a = agentById(who) || {};
+      secs += a.est_turn_sec || 120;
+      if (canRewake(who)) wakes[who] = (wakes[who] || 0) + 1;
+    }
+    var s = agentById(summarizer) || {};
+    secs += s.est_turn_sec || 120;
+    if (canRewake(summarizer)) wakes[summarizer] = (wakes[summarizer] || 0) + 1;
+    return { low: Math.max(1, Math.round(secs * 0.7 / 60)), high: Math.max(2, Math.round(secs * 1.5 / 60)), wakes: wakes };
   }
-  window.AIOfficeView = { stripMeetingPrefix: stripMeetingPrefix, bubbleText: bubbleText, relayLabel: relayLabel, speakerOf: speakerOf };
+  window.AIOfficeView = { speakerName: speakerName, withJosa: withJosa, meetingEstimate: meetingEstimate, kindOfSource: kindOfSource };
 
   // ------------------------------------------------------------ session
   function parseSession(raw) {
@@ -94,7 +123,7 @@
     if (s.expires_at && s.expires_at * 1000 < Date.now()) { clearSession(); return null; }
     return s;
   }
-  function stopTimers() { state.timers.forEach(clearInterval); state.timers = []; stopChatPoll(); }
+  function stopTimers() { state.timers.forEach(clearInterval); state.timers = []; stopChatPoll(); stopMeetPoll(); }
   function showLogin(message) {
     $("app").hidden = true;
     $("login").hidden = false;
@@ -104,8 +133,7 @@
   function logout(message) {
     clearSession();
     stopTimers();
-    state.feed = [];
-    state.shown = {};
+    state.meetings = [];
     state.chat = [];
     showLogin(message || "");
   }
@@ -181,7 +209,7 @@
       btn.setAttribute("aria-selected", on ? "true" : "false");
     });
     SS.setItem(KEY.tab, name);
-    if (name === "room") { loadFeed(); }
+    if (name === "room") { renderSetup(); loadMeetings(); } else { stopMeetPoll(); }
     if (name === "chat") { renderPicker(); state.chat = []; renderPchat(); loadChat(true); } else { stopChatPoll(); }
   }
 
@@ -208,7 +236,7 @@
     return "📎";
   }
   function attNote(prefix, text) {
-    if (prefix === "pchat") setNote(text); else $("room-status").textContent = text;
+    if (prefix === "pchat") setNote(text); else setRoomNote(text);
   }
   function authHeaders() {
     var s = getSession();
@@ -395,15 +423,15 @@
     return wrap;
   }
 
-  // ------------------------------------------------------------ tab 2: 에이전트 채팅방
-  function hiddenIds() { return readJSON(KEY.hidden, []); }
+  // ------------------------------------------------------------ 공용 말풍선
   function bubbleRow(kind, text, badge, timeText, atts) {
-    var row = el("div", "row " + (kind === "me" ? "me" : kind));
-    if (kind !== "me") row.appendChild(el("div", "avatar " + kind, speakerIcon(kind)));
+    var ck = kind === "me" ? "me" : cssKind(kind);
+    var row = el("div", "row " + ck);
+    if (kind !== "me") row.appendChild(el("div", "avatar " + ck, speakerIcon(kind)));
     var col = el("div", "col");
-    if (kind !== "me") col.appendChild(el("div", "name " + kind, speakerName(kind)));
+    if (kind !== "me") col.appendChild(el("div", "name " + ck, speakerName(kind)));
     var hasAtts = atts && atts.length;
-    if (text || !hasAtts) col.appendChild(el("div", "bubble " + kind, text));
+    if (text || !hasAtts) col.appendChild(el("div", "bubble " + ck, text));
     if (hasAtts) col.appendChild(attachmentList(atts));
     var meta = el("div", "meta");
     if (badge) meta.appendChild(el("span", "badge", badge));
@@ -412,104 +440,361 @@
     row.appendChild(col);
     return row;
   }
-  function renderChat() {
-    var chat = $("chat");
-    var nearBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80;
-    var hidden = hiddenIds();
-    var visible = state.feed.filter(function (i) { return hidden.indexOf(i.id) < 0; });
-    chat.textContent = "";
-    if (!visible.length) {
-      chat.appendChild(el("div", "empty", state.feed.length ? "정리된 대화예요. '되돌리기'를 누르면 다시 보여요." : "아직 대화가 없어요. 아래에서 질문이나 회의를 시작해 보세요."));
-    }
-    visible.forEach(function (item) {
-      var badge = meetingBadge(item);
-      if (isRelayTurn(item)) {
-        var line = el("div", "relay-line");
-        line.appendChild(el("span", "badge", relayLabel(item)));
-        chat.appendChild(line);
-      } else {
-        chat.appendChild(bubbleRow("me", item.topic === "(첨부 파일)" && !item.message ? "" : bubbleText(item), badge, timeLabel(item.created_at), item.attachments));
-      }
-      if (item.status === "done" && item.reply) {
-        chat.appendChild(bubbleRow(speakerOf(item), item.reply, badge, timeLabel(item.replied_at)));
-      }
-    });
-    var pendings = state.feed.filter(function (i) { return i.status === "pending"; });
-    var allStale = pendings.length && pendings.every(isStale);
-    $("room-status").textContent = !pendings.length ? "" : allStale ? "답이 10분 넘게 없어요. 피클은 5분마다, 뮤즈는 1분마다 확인해요." : "다음 답변을 기다려요";
-    $("clear-btn").textContent = hidden.length ? "되돌리기" : "정리";
-    if (nearBottom || state.forceScroll) { chat.scrollTop = chat.scrollHeight; state.forceScroll = false; }
-  }
-  function loadFeed() {
-    if (!getSession()) return Promise.resolve();
-    return api("/api/agent-chat/feed")
-      .then(function (data) { state.feed = data.items || []; renderChat(); })
-      .catch(function () { /* 다음 주기에 재시도 */ });
-  }
-  // 정리·되돌리기는 이 브라우저 화면만 바꾼다. 서버 데이터는 지우지 않는다.
-  function toggleClear() {
-    if (hiddenIds().length) writeJSON(KEY.hidden, []);
-    else writeJSON(KEY.hidden, state.feed.map(function (i) { return i.id; }));
-    renderChat();
+  function lineRow(text, cls) {
+    var line = el("div", "relay-line" + (cls ? " " + cls : ""));
+    line.appendChild(el("span", "badge", text));
+    return line;
   }
 
-  // composer: 1회 질문 / 자동 회의
-  function mode() { return SS.getItem(KEY.mode) === "meeting" ? "meeting" : "single"; }
-  function turns() { var n = parseInt(SS.getItem(KEY.turns), 10); return [4, 6, 8].indexOf(n) >= 0 ? n : 4; }
+  // ------------------------------------------------------------ tab 3: 자동 회의 (2단계)
+  function readLS(key, fallback) { try { var raw = LS.getItem(key); return raw ? JSON.parse(raw) : fallback; } catch (e) { return fallback; } }
+  function writeLS(key, value) { try { LS.setItem(key, JSON.stringify(value)); } catch (e) { /* ignore */ } }
+  function setRoomNote(text) { state.roomNote = { text: text, until: Date.now() + 6000 }; setTimeout(renderRoomStatus, 6100); renderRoomStatus(); }
+  function selectedParts() {
+    var ok = meetingAgents().map(function (a) { return a.id; });
+    var saved = readLS(KEY.parts, null);
+    if (!saved) saved = ["web", "grokbot", "claude"];
+    return saved.filter(function (id, i) { return ok.indexOf(id) >= 0 && saved.indexOf(id) === i; });
+  }
+  function selectedTurns() {
+    var opts = state.meetingMeta.turn_options || [4, 8, 12, 20, 30];
+    var n = parseInt(readLS(KEY.mturns, state.meetingMeta.default_turns || 8), 10);
+    return opts.indexOf(n) >= 0 ? n : (opts.indexOf(8) >= 0 ? 8 : opts[0]);
+  }
+  function selectedSummarizer(parts) {
+    var saved = readLS(KEY.summ, null);
+    var ok = meetingAgents().map(function (a) { return a.id; });
+    if (saved && ok.indexOf(saved) >= 0) return saved;
+    if (parts.indexOf("grokbot") >= 0) return "grokbot";
+    return parts[0] || "grokbot";
+  }
+  function viewedMeeting() {
+    if (state.forceSetup) return null;
+    var id = SS.getItem(KEY.view);
+    var found = null;
+    state.meetings.forEach(function (m) { if (m.id === id) found = m; });
+    if (found) return found;
+    var live = state.meetings.filter(function (m) { return m.status === "running" || m.status === "queued"; });
+    return live[0] || state.meetings[0] || null;
+  }
+  function isLive(m) { return !!m && (m.status === "running" || m.status === "queued"); }
+  function renderSetup() {
+    var parts = selectedParts();
+    var chips = $("part-chips");
+    chips.textContent = "";
+    meetingAgents().forEach(function (a) {
+      var idx = parts.indexOf(a.id);
+      var b = el("button", "chip" + (idx >= 0 ? " active" : "") + (a.configured ? "" : " off"));
+      b.type = "button";
+      b.setAttribute("aria-pressed", idx >= 0 ? "true" : "false");
+      if (idx >= 0) b.appendChild(el("span", "chip-no", String(idx + 1)));
+      b.appendChild(document.createTextNode((a.emoji ? a.emoji + " " : "") + (a.short || a.name)));
+      if (!a.configured) b.title = "아직 연결 전이에요(차례가 오면 건너뛰어질 수 있어요)";
+      b.addEventListener("click", function () {
+        var cur = selectedParts();
+        var at = cur.indexOf(a.id);
+        if (at >= 0) cur.splice(at, 1);
+        else if (cur.length < (state.meetingMeta.max_participants || 6)) cur.push(a.id);
+        writeLS(KEY.parts, cur);
+        renderSetup();
+      });
+      chips.appendChild(b);
+    });
+    var pills = $("turn-pills");
+    pills.textContent = "";
+    var n = selectedTurns();
+    (state.meetingMeta.turn_options || [4, 8, 12, 20, 30]).forEach(function (t) {
+      var p = el("button", "pill" + (t === n ? " active" : ""), t + "턴");
+      p.type = "button";
+      p.setAttribute("aria-pressed", t === n ? "true" : "false");
+      p.addEventListener("click", function () { writeLS(KEY.mturns, t); renderSetup(); });
+      pills.appendChild(p);
+    });
+    var sel = $("summarizer");
+    var summ = selectedSummarizer(parts);
+    sel.textContent = "";
+    meetingAgents().forEach(function (a) {
+      var o = el("option", "", (a.emoji ? a.emoji + " " : "") + (a.short || a.name));
+      o.value = a.id;
+      if (a.id === summ) o.selected = true;
+      sel.appendChild(o);
+    });
+    renderComposer();
+  }
   function renderComposer() {
-    var m = mode(), n = turns();
-    Array.prototype.forEach.call(document.querySelectorAll(".mode"), function (b) {
-      var on = b.getAttribute("data-mode") === m;
-      b.classList.toggle("active", on);
-      b.setAttribute("aria-pressed", on ? "true" : "false");
-    });
-    $("turn-pills").hidden = m !== "meeting";
-    Array.prototype.forEach.call(document.querySelectorAll(".pill"), function (b) {
-      var on = parseInt(b.getAttribute("data-turns"), 10) === n;
-      b.classList.toggle("active", on);
-      b.setAttribute("aria-pressed", on ? "true" : "false");
-    });
-    if (m === "meeting") {
-      $("helper").textContent = n + "턴 동안 메타 뮤즈와 피클AI가 번갈아 의견을 이어 가요. 주제를 적어 주세요.";
-      $("room-text").placeholder = "회의 주제를 입력하세요 (" + n + "턴 자동 회의)";
-    } else {
-      $("helper").textContent = "메타 뮤즈에게 한 번만 질문해요. 답변은 이 방에 나타나요.";
-      $("room-text").placeholder = "메타 뮤즈에게 물어볼 내용을 입력하세요";
+    var m = viewedMeeting();
+    var live = isLive(m);
+    // 끝난 회의를 볼 때는 설정 칸을 접어 대화가 넓게 보이게 한다(＋ 새 회의를 누르면 펼침).
+    $("meeting-setup").hidden = !!m;
+    $("room-attach").hidden = live;
+    var btn = $("room-send");
+    var text = $("room-text");
+    if (live) {
+      btn.textContent = "보내기";
+      text.placeholder = "회의에 한마디 끼어들기 (@이름으로 다음 차례 지목)";
+      $("helper").textContent = "끼어든 말은 다음 차례 비서가 읽어요. 턴 수는 늘지 않아요.";
+      return;
     }
+    var parts = selectedParts();
+    var turns = selectedTurns();
+    var summ = selectedSummarizer(parts);
+    btn.textContent = "시작";
+    var min = state.meetingMeta.min_participants || 2;
+    var busy = state.meetings.some(function (x) { return x.status === "running"; });
+    text.placeholder = parts.length < min ? "참가자를 " + min + "명 이상 골라 주세요"
+      : m ? "같은 설정으로 새 회의 주제 입력 (바꾸려면 ＋ 새 회의)" : "회의 주제를 입력하세요 (" + turns + "턴)";
+    var est = meetingEstimate(parts, turns, summ);
+    var help = "";
+    if (parts.length >= min && est) {
+      help = parts.map(speakerShort).join(" → ") + " 순서로 " + turns + "턴, 정리 " + speakerShort(summ) + " · 예상 약 " + est.low + "~" + est.high + "분(대략)";
+      var w = Object.keys(est.wakes).map(function (k) { return speakerShort(k) + " " + est.wakes[k] + "회"; });
+      if (w.length) help += " · 깨움 " + w.join(", ");
+      if (busy) help += " · 진행 중인 회의가 끝나면 시작해요";
+    } else {
+      help = "참가자 칩을 누른 순서대로 발언해요. 금액·계좌·주소는 적지 마세요.";
+    }
+    $("helper").textContent = help;
+  }
+  function renderPickList() {
+    var sel = $("meeting-pick");
+    var cur = viewedMeeting();
+    sel.textContent = "";
+    var first = el("option", "", state.meetings.length ? "회의 기록 고르기" : "아직 회의가 없어요");
+    first.value = "";
+    sel.appendChild(first);
+    state.meetings.forEach(function (m) {
+      var icon = m.status === "running" ? "🟢" : m.status === "queued" ? "⏳" : m.conclusion ? "📌" : "⚪";
+      var topic = String(m.topic || "").replace(/\s+/g, " ");
+      var o = el("option", "", icon + " " + (topic.length > 22 ? topic.slice(0, 22) + "…" : topic) + " · " + timeLabel(m.created_at));
+      o.value = m.id;
+      if (cur && cur.id === m.id) o.selected = true;
+      sel.appendChild(o);
+    });
+  }
+  function renderRoomStatus() {
+    var m = viewedMeeting();
+    var note = state.roomNote && state.roomNote.until > Date.now() ? state.roomNote.text : "";
+    var text = "";
+    if (m) {
+      if (m.status === "running") {
+        text = (m.phase === "summary" ? "정리 중" : "진행 중 · 턴 " + m.turn_count + "/" + m.max_turns);
+        if (m.current) text += " · " + speakerShort(m.current.speaker) + " 차례";
+      } else if (m.status === "queued") {
+        text = "대기 중 · 앞 회의가 끝나면 시작";
+      } else {
+        text = "끝남 · " + (END_REASON[m.ended_reason] || "");
+      }
+    }
+    $("room-status").textContent = note || text;
+    $("meeting-controls").hidden = !m;
+    var running = m && m.status === "running";
+    var discuss = running && m.phase !== "summary";
+    $("m-extend").hidden = !(discuss || (m && m.status === "queued"));
+    $("m-extend").disabled = !!m && m.max_turns + 4 > (state.meetingMeta.max_turns || 30);
+    $("m-wrap").hidden = !discuss;
+    $("m-stop").hidden = !isLive(m);
+  }
+  function conclusionCard(m) {
+    var c = m.conclusion;
+    var card = el("div", "conclusion");
+    var head = el("div", "conclusion-head");
+    head.appendChild(el("strong", "", "📌 결론 카드"));
+    head.appendChild(el("span", "muted", "정리 " + speakerShort(c.by) + " · " + timeLabel(c.at)));
+    card.appendChild(head);
+    if (c.summary) card.appendChild(el("p", "conclusion-summary", c.summary));
+    function list(title, arr) {
+      if (!arr || !arr.length) return;
+      card.appendChild(el("div", "conclusion-title", title));
+      var ul = el("ul", "");
+      arr.forEach(function (x) { ul.appendChild(el("li", "", x)); });
+      card.appendChild(ul);
+    }
+    list("결정", c.decided);
+    list("보류", c.held);
+    var owners = c.owners ? Object.keys(c.owners).map(function (k) { return k + " → " + c.owners[k]; }) : [];
+    list("담당", owners);
+    if (c.approval_needed) {
+      card.appendChild(el("div", "approval", "재성님 승인 필요" + (typeof c.approval_needed === "string" ? ": " + c.approval_needed : "")));
+    }
+    return card;
+  }
+  function waitingRow(m) {
+    var cur = m.current;
+    var kind = cur.speaker;
+    var ck = cssKind(kind);
+    var row = el("div", "row " + ck);
+    row.appendChild(el("div", "avatar " + ck, speakerIcon(kind)));
+    var col = el("div", "col");
+    col.appendChild(el("div", "name " + ck, speakerName(kind)));
+    var mins = Math.floor((cur.waiting_sec || 0) / 60);
+    var left = Math.max(0, Math.ceil(((cur.skip_after_sec || 900) - (cur.waiting_sec || 0)) / 60));
+    var label = (cur.role === "summary" ? "결론 카드를 쓰는 중…" : "생각 중…") + (mins ? " " + mins + "분째" : "");
+    if (mins >= 3) label += " · " + left + "분 뒤 답이 없으면 건너뛰어요";
+    var bubble = el("div", "bubble " + ck + " typing", label);
+    if (cur.can_rewake && (cur.waiting_sec || 0) >= REWAKE_AFTER_SEC) {
+      var btn = el("button", "ghost small rewake", "다시 깨우기");
+      btn.type = "button";
+      btn.addEventListener("click", function () {
+        btn.disabled = true;
+        api("/api/muse-chat/rewake", { method: "POST", body: { id: cur.item_id } })
+          .then(function () { setRoomNote(speakerObj(kind) + " 한 번 더 깨웠어요."); })
+          .catch(function (err) {
+            if (err.message === "unauthorized") return;
+            setRoomNote(err.status === 429 ? "최근에 깨웠어요. 조금 뒤에 다시 누를 수 있어요." : "깨우지 못했어요. (" + (err.status || "연결") + ")");
+          })
+          .then(function () { loadMeetings(); });
+      });
+      bubble.appendChild(btn);
+    }
+    col.appendChild(bubble);
+    row.appendChild(col);
+    return row;
+  }
+  function renderMeeting() {
+    var chat = $("chat");
+    var nearBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80;
+    var m = viewedMeeting();
+    chat.textContent = "";
+    if (!m) {
+      chat.appendChild(el("div", "empty", "아래에서 참가자와 턴을 고르고 주제를 적으면 회의가 시작돼요. 결론은 카드로 남아요."));
+    } else {
+      if (m.conclusion) chat.appendChild(conclusionCard(m));
+      var names = m.participants.map(function (p) { return speakerShort(p) + (m.removed && m.removed.indexOf(p) >= 0 ? "(빠짐)" : ""); });
+      chat.appendChild(lineRow("참가 " + names.join(" → ") + " · 정리 " + speakerShort(m.summarizer) + " · " + m.max_turns + "턴"));
+      var first = true;
+      (m.utterances || []).forEach(function (u) {
+        if (u.kind === "human") {
+          chat.appendChild(bubbleRow("me", u.text, first ? "주제" : "", timeLabel(u.at), first ? m.attachments : null));
+          first = false;
+        } else if (u.kind === "say") {
+          chat.appendChild(bubbleRow(u.speaker, u.text, u.turn ? "턴 " + u.turn : "", timeLabel(u.at)));
+        } else if (u.kind === "pass") {
+          chat.appendChild(lineRow(speakerShort(u.speaker) + " 패스", "quiet"));
+        } else if (u.kind === "skip") {
+          chat.appendChild(lineRow(speakerShort(u.speaker) + " 차례 건너뜀(응답 없음)", "warn"));
+        } else if (u.kind === "fail") {
+          chat.appendChild(lineRow(speakerShort(u.speaker) + " 처리 실패로 건너뜀", "warn"));
+        } else if (u.kind === "removed") {
+          chat.appendChild(lineRow(u.text, "warn"));
+        } else if (u.kind === "conclusion") {
+          chat.appendChild(lineRow(withJosa(speakerShort(u.speaker), ["이", "가"]) + " 결론 카드를 남겼어요(맨 위)", "quiet"));
+        }
+      });
+      if (m.status === "running" && m.current) chat.appendChild(waitingRow(m));
+      if (m.status === "ended") chat.appendChild(lineRow("회의 끝 · " + (END_REASON[m.ended_reason] || "")));
+    }
+    renderPickList();
+    renderRoomStatus();
+    renderComposer();
+    // 끝난 회의를 처음 열면 결론 카드(맨 위)부터 보여 준다.
+    var viewKey = m ? m.id + ":" + m.status : "";
+    var firstLook = viewKey !== state.lastViewKey;
+    state.lastViewKey = viewKey;
+    if (m && m.status === "ended" && m.conclusion && firstLook) { chat.scrollTop = 0; state.forceScroll = false; }
+    else if (nearBottom || state.forceScroll) { chat.scrollTop = chat.scrollHeight; state.forceScroll = false; }
+  }
+  function stopMeetPoll() { if (state.meetTimer) { clearTimeout(state.meetTimer); state.meetTimer = null; } }
+  function scheduleMeetings() {
+    stopMeetPoll();
+    if ($("tab-room").hidden || !getSession() || document.hidden) return;
+    var m = viewedMeeting();
+    state.meetTimer = setTimeout(loadMeetings, m && m.status === "running" ? MEET_FAST_MS : MEET_SLOW_MS);
+  }
+  function loadMeetings() {
+    if (!getSession()) return Promise.resolve();
+    var seq = ++state.meetSeq;
+    return api("/api/meetings?limit=15")
+      .then(function (data) {
+        if (seq !== state.meetSeq) return;
+        state.meetings = data.meetings || [];
+        renderMeeting();
+      })
+      .catch(function () { /* 다음 주기에 재시도 */ })
+      .then(function () { if (seq === state.meetSeq) scheduleMeetings(); });
+  }
+  function meetingCall(path, body, okNote) {
+    var m = viewedMeeting();
+    if (!m) return;
+    api("/api/meetings/" + m.id + path, { method: "POST", body: body || {} })
+      .then(function () { if (okNote) setRoomNote(okNote); state.forceScroll = true; return loadMeetings(); })
+      .catch(function (err) {
+        if (err.message === "unauthorized") return;
+        setRoomNote(err.status === 422 ? "턴은 최대 " + (state.meetingMeta.max_turns || 30) + "턴까지예요." : err.status === 409 ? "지금은 할 수 없어요(이미 끝났거나 정리 중)." : "처리하지 못했어요. (" + (err.status || "연결") + ")");
+      });
   }
   function sendRoom(ev) {
     ev.preventDefault();
+    var m = viewedMeeting();
     var text = $("room-text").value.trim();
-    if (!text && !pendingAtts.room.length) return;
-    var btn = ev.target.querySelector("button[type=submit]");
+    var btn = $("room-send");
+    if (isLive(m)) {
+      if (!text) return;
+      btn.disabled = true;
+      api("/api/meetings/" + m.id + "/say", { method: "POST", body: { text: text } })
+        .then(function () { $("room-text").value = ""; state.forceScroll = true; return loadMeetings(); })
+        .catch(function (err) { if (err.message !== "unauthorized") setRoomNote("보내지 못했어요. (" + (err.status || "연결") + ")"); })
+        .then(function () { btn.disabled = false; });
+      return;
+    }
+    var parts = selectedParts();
+    if (parts.length < (state.meetingMeta.min_participants || 2)) { setRoomNote("참가자를 2명 이상 골라 주세요."); return; }
+    if (!text && !pendingAtts.room.length) { setRoomNote("회의 주제를 적어 주세요."); return; }
     btn.disabled = true;
     uploadPending("room")
       .then(function (ids) {
-        var body = { message: text, source: "agent-room", meeting_turns: mode() === "meeting" ? turns() : 1 };
+        var body = { topic: text, participants: parts, max_turns: selectedTurns(), summarizer: $("summarizer").value || selectedSummarizer(parts) };
         if (ids.length) body.attachment_ids = ids;
-        return api("/api/muse-chat/send", { method: "POST", body: body });
+        return api("/api/meetings", { method: "POST", body: body });
       })
-      .then(function () { $("room-text").value = ""; clearPending("room"); state.forceScroll = true; return loadFeed(); })
+      .then(function (data) {
+        $("room-text").value = "";
+        clearPending("room");
+        state.forceSetup = false;
+        if (data && data.meeting) SS.setItem(KEY.view, data.meeting.id);
+        state.forceScroll = true;
+        setRoomNote(data && data.meeting && data.meeting.status === "queued" ? "앞 회의가 끝나면 시작해요." : "회의를 시작했어요.");
+        return loadMeetings();
+      })
       .catch(function (err) {
         if (err.message === "unauthorized") return;
-        $("room-status").textContent = err.status === 413 ? "파일이 너무 커요(파일당 5MB)." : "보내지 못했어요. 잠시 뒤 다시 시도해 주세요.";
+        setRoomNote(err.status === 413 ? "파일이 너무 커요(파일당 5MB)." : err.status === 422 ? "참가자·턴을 다시 확인해 주세요." : "시작하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
       })
       .then(function () { btn.disabled = false; });
   }
+  function loadAgents() {
+    return api("/api/agents")
+      .then(function (data) {
+        if (data && data.agents && data.agents.length) state.agents = data.agents;
+        if (data && data.meeting) state.meetingMeta = data.meeting;
+      })
+      .catch(function () { /* 기본 명부로 계속 */ });
+  }
 
   // ------------------------------------------------------------ tab 2: 개별 대화
-  function chatSource() { var s = SS.getItem(KEY.chatSrc); return CHAT_SOURCES.indexOf(s) >= 0 ? s : "web"; }
+  function chatSource() {
+    var s = SS.getItem(KEY.chatSrc);
+    var ids = chatAgents().map(function (a) { return a.id; });
+    return ids.indexOf(s) >= 0 ? s : (ids[0] || "web");
+  }
   function renderPicker() {
     var src = chatSource();
-    Array.prototype.forEach.call(document.querySelectorAll(".ai-pick"), function (b) {
-      var on = b.getAttribute("data-src") === src;
-      b.classList.toggle("active", on);
-      b.setAttribute("aria-pressed", on ? "true" : "false");
+    var box = $("ai-picker");
+    box.textContent = "";
+    chatAgents().forEach(function (a) {
+      var b = el("button", "ai-pick" + (a.id === src ? " active" : "") + (a.configured ? "" : " off"));
+      b.type = "button";
+      b.setAttribute("data-src", a.id);
+      b.setAttribute("aria-pressed", a.id === src ? "true" : "false");
+      b.textContent = (a.emoji ? a.emoji + " " : "") + a.name;
+      if (!a.configured) b.title = "아직 연결 전이에요";
+      b.addEventListener("click", function () { pickSource(a.id); });
+      box.appendChild(b);
     });
-    $("pchat-text").placeholder = speakerName(kindOfSource(src)) + "에게 보낼 메시지";
+    $("pchat-text").placeholder = speakerName(src) + "에게 보낼 메시지";
+    var agent = agentById(src);
     var link = $("open-app");
-    link.hidden = !APP_URLS[src];
-    link.href = APP_URLS[src] || "#";
+    link.hidden = !(agent && agent.app_url);
+    link.href = (agent && agent.app_url) || "#";
   }
   function stopChatPoll() { if (state.chatTimer) { clearTimeout(state.chatTimer); state.chatTimer = null; } }
   function scheduleChat() {
@@ -525,19 +810,20 @@
     var kind = kindOfSource(chatSource());
     box.textContent = "";
     if (!state.chat.length) {
-      box.appendChild(el("div", "empty", speakerName(kind) + "와(과)의 대화가 아직 없어요. 아래에서 말을 걸어 보세요."));
+      box.appendChild(el("div", "empty", withJosa(speakerName(kind), ["과", "와"]) + "의 대화가 아직 없어요. 아래에서 말을 걸어 보세요."));
     }
     state.chat.forEach(function (item) {
       box.appendChild(bubbleRow("me", item.message, "", timeLabel(item.created_at), item.attachments));
       if (item.status === "done" && item.reply) {
         box.appendChild(bubbleRow(kind, item.reply, "", timeLabel(item.replied_at)));
       } else if (item.status === "pending") {
-        var row = el("div", "row " + kind);
-        row.appendChild(el("div", "avatar " + kind, speakerIcon(kind)));
+        var ck = cssKind(kind);
+        var row = el("div", "row " + ck);
+        row.appendChild(el("div", "avatar " + ck, speakerIcon(kind)));
         if (isStale(item)) {
           row.appendChild(stalledBubble(item, kind));
         } else {
-          row.appendChild(el("div", "bubble " + kind + " typing", "답변을 기다리는 중…"));
+          row.appendChild(el("div", "bubble " + ck + " typing", "답변을 기다리는 중…"));
         }
         box.appendChild(row);
       }
@@ -551,12 +837,13 @@
   function setNote(text) { state.note = { text: text, until: Date.now() + 15000 }; $("pchat-status").textContent = text; }
   function stalledBubble(item, kind) {
     var mins = Math.floor(ageMs(item) / 60000);
-    var bubble = el("div", "bubble " + kind + " stalled");
-    var hint = WAKE_SOURCES.indexOf(kind) >= 0 ? speakerObj(kind) + " 다시 깨울 수 있어요."
+    var bubble = el("div", "bubble " + cssKind(kind) + " stalled");
+    var hint = canRewake(kind) ? speakerObj(kind) + " 다시 깨울 수 있어요."
       : kind === "pickle" ? "피클 예약 작업(5분 주기)이 멈췄을 수 있어요."
-      : "뮤즈 브리지가 꺼졌을 수 있어요.";
+      : kind === "web" ? "뮤즈 브리지가 꺼졌을 수 있어요."
+      : withJosa(speakerName(kind), ["이", "가"]) + " 확인하는 주기가 멈췄을 수 있어요.";
     bubble.appendChild(el("div", "", mins + "분째 답이 없어요. " + hint));
-    if (WAKE_SOURCES.indexOf(kind) >= 0) {
+    if (canRewake(kind)) {
       var btn = el("button", "ghost small rewake", "다시 깨우기");
       btn.type = "button";
       btn.addEventListener("click", function () {
@@ -626,10 +913,9 @@
     $("app").hidden = false;
     $("who").textContent = s.email || "";
     stopTimers();
-    renderComposer();
-    selectTab(SS.getItem(KEY.tab) || "chat");
-    loadFeed();
-    state.timers.push(setInterval(loadFeed, FEED_POLL_MS));
+    loadAgents().then(function () {
+      selectTab(SS.getItem(KEY.tab) || "chat");
+    });
   }
 
   // ------------------------------------------------------------ theme (애플 블랙/라이트)
@@ -696,27 +982,48 @@
       b.addEventListener("click", function () { selectTab(b.getAttribute("data-tab")); });
     });
     $("room-form").addEventListener("submit", sendRoom);
-    $("clear-btn").addEventListener("click", toggleClear);
     $("pchat-form").addEventListener("submit", sendPchat);
     setupAttach("pchat");
     setupAttach("room");
-    Array.prototype.forEach.call(document.querySelectorAll(".ai-pick"), function (b) {
-      b.addEventListener("click", function () { pickSource(b.getAttribute("data-src")); });
+    $("meeting-pick").addEventListener("change", function () {
+      var v = $("meeting-pick").value;
+      if (!v) return;
+      SS.setItem(KEY.view, v);
+      state.forceSetup = false;
+      state.forceScroll = true;
+      renderMeeting();
+      scheduleMeetings();
+    });
+    $("new-meeting").addEventListener("click", function () {
+      state.forceSetup = true;
+      SS.removeItem(KEY.view);
+      renderSetup();
+      renderMeeting();
+      $("room-text").focus();
+    });
+    $("summarizer").addEventListener("change", function () { writeLS(KEY.summ, $("summarizer").value); renderComposer(); });
+    $("m-extend").addEventListener("click", function () { meetingCall("/extend", { add_turns: 4 }, "4턴 늘렸어요."); });
+    $("m-wrap").addEventListener("click", function () { meetingCall("/wrap", {}, "마무리를 요청했어요. 정리 담당이 결론 카드를 써요."); });
+    $("m-stop").addEventListener("click", function () {
+      var b = $("m-stop");
+      if (b.getAttribute("data-confirm") !== "1") {
+        b.setAttribute("data-confirm", "1");
+        b.textContent = "정말 멈춤?";
+        setTimeout(function () { b.removeAttribute("data-confirm"); b.textContent = "멈춤"; }, 4000);
+        return;
+      }
+      b.removeAttribute("data-confirm");
+      b.textContent = "멈춤";
+      meetingCall("/stop", {}, "회의를 멈췄어요.");
     });
     $("pchat-text").addEventListener("keydown", function (e) {
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { $("pchat-form").requestSubmit(); }
-    });
-    Array.prototype.forEach.call(document.querySelectorAll(".mode"), function (b) {
-      b.addEventListener("click", function () { SS.setItem(KEY.mode, b.getAttribute("data-mode")); renderComposer(); });
-    });
-    Array.prototype.forEach.call(document.querySelectorAll(".pill"), function (b) {
-      b.addEventListener("click", function () { SS.setItem(KEY.turns, b.getAttribute("data-turns")); renderComposer(); });
     });
     $("room-text").addEventListener("keydown", function (e) {
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { $("room-form").requestSubmit(); }
     });
     document.addEventListener("visibilitychange", function () {
-      if (!document.hidden && getSession()) { loadFeed(); if (!$("tab-chat").hidden) loadChat(false); }
+      if (!document.hidden && getSession()) { if (!$("tab-room").hidden) loadMeetings(); if (!$("tab-chat").hidden) loadChat(false); }
     });
   }
 
