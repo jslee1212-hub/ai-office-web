@@ -1016,12 +1016,20 @@
       b.textContent = "멈춤";
       meetingCall("/stop", {}, "회의를 멈췄어요.");
     });
-    $("pchat-text").addEventListener("keydown", function (e) {
-      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { $("pchat-form").requestSubmit(); }
-    });
-    $("room-text").addEventListener("keydown", function (e) {
-      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { $("room-form").requestSubmit(); }
-    });
+    // Enter = 보내기, Shift+Enter = 줄바꿈. 한글 조합 중 Enter 는 글자 확정이라 보내지 않는다.
+    // 터치 화면(휴대폰)은 자판의 Enter 를 줄바꿈으로 두고 '보내기' 버튼으로 보낸다(Ctrl/⌘+Enter 는 어디서나 보내기).
+    var touchOnly = !!(window.matchMedia && window.matchMedia("(hover: none) and (pointer: coarse)").matches);
+    function enterToSend(textId, formId) {
+      $(textId).addEventListener("keydown", function (e) {
+        if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+        if (e.shiftKey || e.altKey) return;
+        if (touchOnly && !(e.ctrlKey || e.metaKey)) return;
+        e.preventDefault();
+        $(formId).requestSubmit();
+      });
+    }
+    enterToSend("pchat-text", "pchat-form");
+    enterToSend("room-text", "room-form");
     document.addEventListener("visibilitychange", function () {
       if (!document.hidden && getSession()) { if (!$("tab-room").hidden) loadMeetings(); if (!$("tab-chat").hidden) loadChat(false); }
     });
