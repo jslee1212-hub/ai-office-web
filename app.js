@@ -54,16 +54,27 @@
   function meetingAgents() { return state.agents.filter(function (a) { return a.meeting; }); }
   function kindOfSource(src) { return src === "agent-room" ? "web" : src; }
   function speakerName(kind) {
-    if (kind === "jason") return "재성님";
+    if (kind === "jason") return "제이슨";
+    if (kind === "chief") return "비서실장";
     var a = agentById(kind);
     return a ? a.name : String(kind || "");
   }
   function speakerShort(kind) {
-    if (kind === "jason") return "재성님";
+    if (kind === "jason") return "제이슨";
+    if (kind === "chief") return "비서실장";
     var a = agentById(kind);
     return a ? (a.short || a.name) : String(kind || "");
   }
-  function speakerIcon(kind) { var a = agentById(kind); return a && a.emoji ? a.emoji : "🤖"; }
+  function speakerIcon(kind) {
+    if (kind === "chief") return "🧭";
+    var a = agentById(kind); return a && a.emoji ? a.emoji : "🤖";
+  }
+  // [2단계 비서실장] 배정 글 앞의 표시는 말풍선에서 떼고 배지로 보여 준다.
+  var CHIEF_TAG = "[비서실장 배정 · 제이슨 승인 아님]";
+  function stripChiefTag(text) {
+    text = String(text || "");
+    return text.indexOf(CHIEF_TAG) === 0 ? text.slice(CHIEF_TAG.length).replace(/^\s+/, "") : text;
+  }
   function hasBatchim(word) {
     var c = String(word || "").charCodeAt(String(word || "").length - 1);
     return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 !== 0;
@@ -78,7 +89,8 @@
   }
   function isStale(item) { return item.status === "pending" && ageMs(item) >= STALE_MS; }
   var END_REASON = { max_turns: "정한 턴을 다 썼어요", all_pass: "모두 더 보탤 말이 없었어요", consensus: "합의했어요",
-    wrapped_by_user: "재성님이 마무리했어요", stopped_by_user: "재성님이 멈췄어요", too_many_skips: "응답 없는 비서가 많아 끝냈어요" };
+    wrapped_by_user: "제이슨이 마무리했어요", stopped_by_user: "제이슨이 멈췄어요",
+    wrapped_by_chief: "비서실장이 마무리했어요", stopped_by_chief: "비서실장이 멈췄어요", too_many_skips: "응답 없는 비서가 많아 끝냈어요" };
   // 회의 예상 시간·깨우는 횟수(대략치)
   function meetingEstimate(parts, turns, summarizer) {
     if (!parts.length) return null;
@@ -613,7 +625,7 @@
     var owners = c.owners ? Object.keys(c.owners).map(function (k) { return k + " → " + c.owners[k]; }) : [];
     list("담당", owners);
     if (c.approval_needed) {
-      card.appendChild(el("div", "approval", "재성님 승인 필요" + (typeof c.approval_needed === "string" ? ": " + c.approval_needed : "")));
+      card.appendChild(el("div", "approval", "제이슨 승인 필요" + (typeof c.approval_needed === "string" ? ": " + c.approval_needed : "")));
     }
     return card;
   }
@@ -656,19 +668,23 @@
     } else {
       if (m.conclusion) chat.appendChild(conclusionCard(m));
       var names = m.participants.map(function (p) { return speakerShort(p) + (m.removed && m.removed.indexOf(p) >= 0 ? "(빠짐)" : ""); });
-      chat.appendChild(lineRow("참가 " + names.join(" → ") + " · 정리 " + speakerShort(m.summarizer) + " · " + m.max_turns + "턴"));
+      chat.appendChild(lineRow((m.opened_by === "chief" ? "비서실장이 연 회의(제이슨 승인 아님) · " : "") +
+        "참가 " + names.join(" → ") + " · 정리 " + speakerShort(m.summarizer) + " · " + m.max_turns + "턴"));
       var first = true;
       (m.utterances || []).forEach(function (u) {
         if (u.kind === "human") {
           chat.appendChild(bubbleRow("me", u.text, first ? "주제" : "", timeLabel(u.at), first ? m.attachments : null));
+          first = false;
+        } else if (u.kind === "chief") {
+          chat.appendChild(bubbleRow("chief", u.text, first ? "주제" : "비서실장", timeLabel(u.at), first ? m.attachments : null));
           first = false;
         } else if (u.kind === "say") {
           chat.appendChild(bubbleRow(u.speaker, u.text, u.turn ? "턴 " + u.turn : "", timeLabel(u.at)));
         } else if (u.kind === "pass") {
           chat.appendChild(lineRow(speakerShort(u.speaker) + " 패스", "quiet"));
         } else if (u.kind === "skip") {
-          var byUser = /재성님/.test(u.text || "");
-          chat.appendChild(lineRow(speakerShort(u.speaker) + (byUser ? " 차례 넘김(재성님)" : " 차례 건너뜀(응답 없음)"), byUser ? "quiet" : "warn"));
+          var byUser = /재성님|제이슨/.test(u.text || "");
+          chat.appendChild(lineRow(speakerShort(u.speaker) + (byUser ? " 차례 넘김(제이슨)" : " 차례 건너뜀(응답 없음)"), byUser ? "quiet" : "warn"));
         } else if (u.kind === "fail") {
           chat.appendChild(lineRow(speakerShort(u.speaker) + " 처리 실패로 건너뜀", "warn"));
         } else if (u.kind === "handoff") {
@@ -812,7 +828,11 @@
       box.appendChild(el("div", "empty", withJosa(speakerName(kind), ["과", "와"]) + "의 대화가 아직 없어요. 아래에서 말을 걸어 보세요."));
     }
     state.chat.forEach(function (item) {
-      box.appendChild(bubbleRow("me", item.message, "", timeLabel(item.created_at), item.attachments));
+      if (item.by === "chief") {
+        box.appendChild(bubbleRow("chief", stripChiefTag(item.message), "비서실장 배정 · 제이슨 승인 아님", timeLabel(item.created_at), item.attachments));
+      } else {
+        box.appendChild(bubbleRow("me", item.message, "", timeLabel(item.created_at), item.attachments));
+      }
       if (item.status === "done" && item.reply) {
         box.appendChild(bubbleRow(kind, item.reply, "", timeLabel(item.replied_at)));
       } else if (item.status === "pending") {
