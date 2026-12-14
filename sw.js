@@ -1,7 +1,7 @@
 // AI 비서실 서비스 워커: 같은 사이트의 화면 파일만 보관(네트워크 우선, 끊기면 보관본).
 // 릴레이·구글 로그인 등 다른 주소 요청은 건드리지 않는다.
-var CACHE = "biseosil-shell-v6";
-var SHELL = ["./","index.html", "app.js?v=6", "styles.css?v=6", "config.js", "manifest.webmanifest",
+var CACHE = "biseosil-shell-v7";
+var SHELL = ["./","index.html", "app.js?v=7", "styles.css?v=7", "config.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "icons/favicon-32.png"];
 
 self.addEventListener("install", function (e) {

@@ -12,8 +12,7 @@
   var CHAT_SLOW_MS = 20000;  // 개별 대화: 기다리는 답이 없을 때
   var MEET_FAST_MS = 5000;    // 자동 회의: 진행 중인 회의를 보고 있을 때
   var MEET_SLOW_MS = 30000;   // 자동 회의: 진행 중인 회의가 없을 때
-  var REWAKE_AFTER_SEC = 600; // 깨우는 비서(그록봇·클로드)는 10분 뒤부터 '다시 깨우기'
-  // [2단계] 비서 목록은 릴레이 /api/agents(비서 명부)에서 받는다. 못 받으면 아래 기본값으로 동작.
+    // [2단계] 비서 목록은 릴레이 /api/agents(비서 명부)에서 받는다. 못 받으면 아래 기본값으로 동작.
   var DEFAULT_AGENTS = [
     { id: "web", name: "메타 뮤즈", short: "뮤즈", emoji: "🔮", wake: "poll", app_url: "https://muse.ai/", chat: true, meeting: true, configured: true, est_turn_sec: 90, skip_after_sec: 420 },
     { id: "pickle", name: "피클 AI", short: "피클", emoji: "🥒", wake: "poll", app_url: null, chat: true, meeting: true, configured: true, est_turn_sec: 210, skip_after_sec: 900 },
@@ -532,7 +531,7 @@
     if (live) {
       btn.textContent = "보내기";
       text.placeholder = "회의에 한마디 끼어들기 (@이름으로 다음 차례 지목)";
-      $("helper").textContent = "끼어든 말은 다음 차례 비서가 읽어요. 턴 수는 늘지 않아요.";
+      $("helper").textContent = "끼어든 말은 다음 차례 비서가 읽어요. @이름을 쓰면 그 비서에게 바로 차례가 넘어가요.";
       return;
     }
     var parts = selectedParts();
@@ -626,26 +625,23 @@
     row.appendChild(el("div", "avatar " + ck, speakerIcon(kind)));
     var col = el("div", "col");
     col.appendChild(el("div", "name " + ck, speakerName(kind)));
-    var mins = Math.floor((cur.waiting_sec || 0) / 60);
-    var left = Math.max(0, Math.ceil(((cur.skip_after_sec || 900) - (cur.waiting_sec || 0)) / 60));
-    var label = (cur.role === "summary" ? "결론 카드를 쓰는 중…" : "생각 중…") + (mins ? " " + mins + "분째" : "");
-    if (mins >= 3) label += " · " + left + "분 뒤 답이 없으면 건너뛰어요";
+    // [2판] 읽었는지(비서가 가져갔는지)에 따라 안내가 다르다. 재성님은 언제든 '지금 넘기기'.
+    var waited = cur.waiting_sec || 0;
+    var leftSec = Math.max(0, (cur.skip_after_sec || 300) - waited);
+    var leftText = leftSec < 60 ? "곧" : Math.ceil(leftSec / 60) + "분 뒤";
+    var label;
+    if (cur.role === "summary") label = cur.picked ? "결론 카드를 쓰는 중…" : "결론 카드 차례 · 아직 안 읽었어요";
+    else label = cur.picked ? "읽고 답 쓰는 중…" : "아직 안 읽었어요";
+    if (waited >= 60) label += " " + Math.floor(waited / 60) + "분째";
+    label += " · " + leftText + " 답이 없으면 넘어가요";
     var bubble = el("div", "bubble " + ck + " typing", label);
-    if (cur.can_rewake && (cur.waiting_sec || 0) >= REWAKE_AFTER_SEC) {
-      var btn = el("button", "ghost small rewake", "다시 깨우기");
-      btn.type = "button";
-      btn.addEventListener("click", function () {
-        btn.disabled = true;
-        api("/api/muse-chat/rewake", { method: "POST", body: { id: cur.item_id } })
-          .then(function () { setRoomNote(speakerObj(kind) + " 한 번 더 깨웠어요."); })
-          .catch(function (err) {
-            if (err.message === "unauthorized") return;
-            setRoomNote(err.status === 429 ? "최근에 깨웠어요. 조금 뒤에 다시 누를 수 있어요." : "깨우지 못했어요. (" + (err.status || "연결") + ")");
-          })
-          .then(function () { loadMeetings(); });
-      });
-      bubble.appendChild(btn);
-    }
+    var btn = el("button", "ghost small rewake", "지금 넘기기");
+    btn.type = "button";
+    btn.addEventListener("click", function () {
+      btn.disabled = true;
+      meetingCall("/skip", {}, withJosa(speakerShort(kind), ["은", "는"]) + " 건너뛰고 다음 차례로 넘겼어요.");
+    });
+    bubble.appendChild(btn);
     col.appendChild(bubble);
     row.appendChild(col);
     return row;
@@ -671,9 +667,12 @@
         } else if (u.kind === "pass") {
           chat.appendChild(lineRow(speakerShort(u.speaker) + " 패스", "quiet"));
         } else if (u.kind === "skip") {
-          chat.appendChild(lineRow(speakerShort(u.speaker) + " 차례 건너뜀(응답 없음)", "warn"));
+          var byUser = /재성님/.test(u.text || "");
+          chat.appendChild(lineRow(speakerShort(u.speaker) + (byUser ? " 차례 넘김(재성님)" : " 차례 건너뜀(응답 없음)"), byUser ? "quiet" : "warn"));
         } else if (u.kind === "fail") {
           chat.appendChild(lineRow(speakerShort(u.speaker) + " 처리 실패로 건너뜀", "warn"));
+        } else if (u.kind === "handoff") {
+          chat.appendChild(lineRow(u.text, "quiet"));
         } else if (u.kind === "removed") {
           chat.appendChild(lineRow(u.text, "warn"));
         } else if (u.kind === "conclusion") {
