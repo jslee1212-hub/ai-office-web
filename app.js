@@ -840,6 +840,7 @@
     var hint = canRewake(kind) ? speakerObj(kind) + " 다시 깨울 수 있어요."
       : kind === "pickle" ? "피클 예약 작업(5분 주기)이 멈췄을 수 있어요."
       : kind === "web" ? "뮤즈 브리지가 꺼졌을 수 있어요."
+      : (agentById(kind) || {}).wake === "api" ? "API 응답이 오지 않았어요. 서버가 다시 시작됐을 수 있으니 같은 말을 한 번 더 보내 주세요."
       : withJosa(speakerName(kind), ["이", "가"]) + " 확인하는 주기가 멈췄을 수 있어요.";
     bubble.appendChild(el("div", "", mins + "분째 답이 없어요. " + hint));
     if (canRewake(kind)) {
