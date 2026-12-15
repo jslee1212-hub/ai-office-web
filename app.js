@@ -954,6 +954,7 @@
       box.appendChild(b);
     });
   }
+  function byLabel(by) { return by === "chief" ? "비서실장" : by === "watch" ? "상시 점검" : by === "relay" ? "릴레이" : "제이슨"; }
   function dayTimeLabel(iso) {
     var d = new Date(iso || "");
     if (isNaN(d.getTime())) return "";
@@ -994,7 +995,7 @@
       card.appendChild(el("div", "task-title", t.title));
       var meta = [ownerLabel(t.owner)];
       if (t.due) meta.push("기한 " + t.due);
-      meta.push((t.created_by === "chief" ? "비서실장" : "제이슨") + " 등록 · " + dayTimeLabel(t.created_at));
+      meta.push(byLabel(t.created_by) + " 등록 · " + dayTimeLabel(t.created_at));
       card.appendChild(el("div", "task-meta", meta.join(" · ")));
       if (t.approval) card.appendChild(el("div", "approval", "제이슨 승인 필요: " + t.approval));
       var more = el("div", "task-more");
@@ -1002,7 +1003,7 @@
       if (t.request) more.appendChild(el("div", "task-req", t.request));
       if (t.evidence && t.evidence.length) {
         more.appendChild(el("div", "task-sub", "확인한 근거"));
-        t.evidence.slice(-5).forEach(function (e) { more.appendChild(el("div", "task-ev", "· " + e.text + " (" + (e.by === "chief" ? "비서실장" : "제이슨") + ")")); });
+        t.evidence.slice(-5).forEach(function (e) { more.appendChild(el("div", "task-ev", "· " + e.text + " (" + byLabel(e.by) + ")")); });
       }
       var links = t.links || {};
       var nl = (links.item_ids || []).length + (links.meeting_ids || []).length;
